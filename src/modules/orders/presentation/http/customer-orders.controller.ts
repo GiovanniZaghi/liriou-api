@@ -1,50 +1,70 @@
-import { Body, Controller, Header, HttpCode, Post } from '@nestjs/common'
-import { ApiTags } from '@nestjs/swagger'
+import { Body, Controller, Get, Header, HttpCode, Post, UseGuards } from '@nestjs/common'
+import { ApiBearerAuth, ApiTags } from '@nestjs/swagger'
 import { Throttle } from '@nestjs/throttler'
-import { IsString, MaxLength } from 'class-validator'
+import { IsEmail, IsString, MaxLength } from 'class-validator'
 import { toReais } from '../../../../shared/domain/money'
 import { isoDate } from '../../../../shared/presentation/http/format'
-import { LookupCustomerOrdersUseCase } from '../../application/customer-orders.use-cases'
+import type { CustomerOrderView } from '../../application/customer-orders.query'
+import { CustomerLoginUseCase, ListCustomerOrdersUseCase } from '../../application/customer-orders.use-cases'
+import type { CustomerSession } from '../../domain/customer-session'
+import { CurrentCustomer, CustomerAuthGuard } from './customer-auth.guard'
 
-export class LookupCustomerOrdersDto {
+export class CustomerLoginDto {
   /** CPF usado na compra (com ou sem pontuação) */
   @IsString()
   @MaxLength(20)
   cpf: string
+
+  /** E-mail usado na mesma compra */
+  @IsEmail({}, { message: 'E-mail inválido' })
+  @MaxLength(254)
+  email: string
+}
+
+export function presentCustomerOrder(o: CustomerOrderView) {
+  return {
+    number: o.number,
+    status: o.status,
+    stage: o.stage,
+    total: toReais(o.totalCents),
+    items: o.items,
+    shipping: o.shipping,
+    tracking: o.tracking,
+    giftWrap: o.giftWrap,
+    address: o.address,
+    review: o.review ? { ...o.review, createdAt: isoDate(o.review.createdAt) } : null,
+    deliveredAt: o.deliveredAt ? isoDate(new Date(o.deliveredAt)) : null,
+    createdAt: isoDate(new Date(o.createdAt)),
+  }
 }
 
 /**
- * Área da cliente sem cadastro: consulta pelo CPF.
- * POST (e não GET) para o CPF não ficar em URL, histórico ou logs de acesso.
- * Limite baixo de tentativas para dificultar varredura de CPFs.
+ * Área da cliente sem cadastro: login com CPF + e-mail da compra, depois token Bearer.
+ * Limite baixo de tentativas no login para dificultar varredura de CPFs.
  */
 @ApiTags('Área da cliente')
-@Controller('customer/orders')
+@Controller('customer')
 export class CustomerOrdersController {
-  constructor(private readonly lookup: LookupCustomerOrdersUseCase) {}
+  constructor(
+    private readonly login: CustomerLoginUseCase,
+    private readonly listOrders: ListCustomerOrdersUseCase,
+  ) {}
 
-  @Post('lookup')
+  @Post('auth/login')
   @HttpCode(200)
   @Throttle({ default: { limit: 5, ttl: 60_000 } })
   @Header('Cache-Control', 'no-store')
-  async find(@Body() { cpf }: LookupCustomerOrdersDto) {
-    const { firstName, orders } = await this.lookup.execute(cpf)
-    return {
-      firstName,
-      orders: orders.map((o) => ({
-        number: o.number,
-        status: o.status,
-        stage: o.stage,
-        total: toReais(o.totalCents),
-        items: o.items,
-        shipping: o.shipping,
-        tracking: o.tracking,
-        giftWrap: o.giftWrap,
-        city: o.city,
-        state: o.state,
-        deliveredAt: o.deliveredAt ? isoDate(new Date(o.deliveredAt)) : null,
-        createdAt: isoDate(new Date(o.createdAt)),
-      })),
-    }
+  async signIn(@Body() dto: CustomerLoginDto) {
+    const { token, expiresAt, firstName } = await this.login.execute(dto)
+    return { accessToken: token, expiresAt: isoDate(expiresAt), firstName }
+  }
+
+  @Get('orders')
+  @ApiBearerAuth()
+  @UseGuards(CustomerAuthGuard)
+  @Header('Cache-Control', 'no-store')
+  async orders(@CurrentCustomer() { cpf }: CustomerSession) {
+    const { firstName, orders } = await this.listOrders.execute(cpf)
+    return { firstName, orders: orders.map(presentCustomerOrder) }
   }
 }

@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common'
+import { JwtModule } from '@nestjs/jwt'
 import { TypeOrmModule } from '@nestjs/typeorm'
 import { AuthModule } from '../auth/auth.module'
 import { CartModule } from '../cart/cart.module'
@@ -11,27 +12,33 @@ import {
   UnhideOrderUseCase,
 } from './application/admin-orders.use-cases'
 import { CustomerOrdersQuery } from './application/customer-orders.query'
-import { LookupCustomerOrdersUseCase } from './application/customer-orders.use-cases'
+import { CustomerLoginUseCase, ListCustomerOrdersUseCase } from './application/customer-orders.use-cases'
 import { GetOrderUseCase, PlaceOrderUseCase } from './application/orders.use-cases'
+import { CustomerTokenService } from './domain/customer-session'
 import { OrderRepository } from './domain/order.repository'
 import { OrderItemOrmEntity, OrderOrmEntity } from './infra/order.orm-entity'
+import { JwtCustomerTokenService } from './infra/jwt-customer-token.service'
 import { SqlAdminOrdersQuery } from './infra/sql-admin-orders.query'
 import { SqlCustomerOrdersQuery } from './infra/sql-customer-orders.query'
 import { TypeOrmOrderRepository } from './infra/typeorm-order.repository'
 import { AdminOrdersController } from './presentation/http/admin-orders.controller'
+import { CustomerAuthGuard } from './presentation/http/customer-auth.guard'
 import { CustomerOrdersController } from './presentation/http/customer-orders.controller'
 import { OrdersController } from './presentation/http/orders.controller'
 
 @Module({
-  imports: [TypeOrmModule.forFeature([OrderOrmEntity, OrderItemOrmEntity]), CartModule, AuthModule],
+  imports: [TypeOrmModule.forFeature([OrderOrmEntity, OrderItemOrmEntity]), CartModule, AuthModule, JwtModule.register({})],
   controllers: [OrdersController, AdminOrdersController, CustomerOrdersController],
   providers: [
     { provide: OrderRepository, useClass: TypeOrmOrderRepository },
     // Leitura do dashboard (SQL direto, sem passar pelo agregado)
     { provide: AdminOrdersQuery, useClass: SqlAdminOrdersQuery },
-    // Área da cliente (consulta por CPF)
+    // Área da cliente: login por CPF + e-mail da compra, token próprio (separado do admin)
     { provide: CustomerOrdersQuery, useClass: SqlCustomerOrdersQuery },
-    LookupCustomerOrdersUseCase,
+    { provide: CustomerTokenService, useClass: JwtCustomerTokenService },
+    CustomerAuthGuard,
+    CustomerLoginUseCase,
+    ListCustomerOrdersUseCase,
     PlaceOrderUseCase,
     GetOrderUseCase,
     GetOrdersSummaryUseCase,
@@ -40,6 +47,7 @@ import { OrdersController } from './presentation/http/orders.controller'
     MarkOrderDeliveredUseCase,
     UnhideOrderUseCase,
   ],
-  exports: [OrderRepository],
+  // Avaliações usam a sessão da cliente e a leitura do pedido
+  exports: [OrderRepository, CustomerOrdersQuery, CustomerTokenService, CustomerAuthGuard],
 })
 export class OrdersModule {}

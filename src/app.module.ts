@@ -16,6 +16,7 @@ import { OrdersModule } from './modules/orders/orders.module'
 import { CustomersModule } from './modules/customers/customers.module'
 import { PaymentsModule } from './modules/payments/payments.module'
 import { ProductsModule } from './modules/products/products.module'
+import { ReviewsModule } from './modules/reviews/reviews.module'
 import { ShipmentsModule } from './modules/shipping/shipments.module'
 import { DomainExceptionFilter } from './shared/presentation/http/domain-exception.filter'
 
@@ -47,6 +48,7 @@ class HealthController {
     PaymentsModule,
     ShipmentsModule,
     MediaModule,
+    ReviewsModule,
   ],
   controllers: [HealthController],
   providers: [
