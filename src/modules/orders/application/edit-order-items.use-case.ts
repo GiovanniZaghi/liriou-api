@@ -2,14 +2,17 @@ import { Injectable } from '@nestjs/common'
 import type { UseCase } from '../../../shared/application/use-case'
 import type { Cents } from '../../../shared/domain/money'
 import { CouponRepository } from '../../coupons/domain/coupon.repository'
+import { KitContentsLoader } from '../../products/application/kit-contents'
+import { KitSelectionError } from '../../products/domain/kit-composition'
 import { ProductRepository } from '../../products/domain/product.repository'
 import type { Order, OrderItem } from '../domain/order'
-import { OrderNotFoundError, OrderProductUnavailableError } from '../domain/order.errors'
+import { InvalidOrderItemsError, OrderNotFoundError, OrderProductUnavailableError } from '../domain/order.errors'
 import { OrderRepository } from '../domain/order.repository'
 
 export interface EditOrderItemsInput {
   orderId: string
-  items: { productId: string; quantity: number }[]
+  /** lineKey = linha que já estava no pedido (mantém preço e cores do kit); sem ela, entra como item novo */
+  items: { lineKey?: string; productId: string; quantity: number }[]
   /** true = só calcula como fica (prévia na tela), sem gravar */
   dryRun?: boolean
 }
@@ -22,7 +25,8 @@ export interface EditOrderItemsResult {
 
 /**
  * Troca de cor/produto a pedido da cliente.
- * - Item que já estava no pedido mantém o preço pago; item novo entra com o preço atual do estoque.
+ * - Item que já estava no pedido mantém o preço pago (e as cores do kit); item novo entra com o preço atual do estoque.
+ * - Kit com cores à escolha da cliente não entra como item novo pelo painel (não há como escolher as cores aqui).
  * - Cupom do pedido é reaplicado sobre o novo subtotal (se o cupom não existir mais, mantém o desconto já dado).
  * - Frete não muda. Estoque não é movimentado aqui (como na compra, a baixa é pelo painel de Estoque).
  */
@@ -32,29 +36,55 @@ export class EditOrderItemsUseCase implements UseCase<EditOrderItemsInput, EditO
     private readonly orders: OrderRepository,
     private readonly products: ProductRepository,
     private readonly coupons: CouponRepository,
+    private readonly kits: KitContentsLoader,
   ) {}
 
   async execute({ orderId, items, dryRun = false }: EditOrderItemsInput): Promise<EditOrderItemsResult> {
     const order = await this.orders.findById(orderId)
     if (!order) throw new OrderNotFoundError()
 
-    const current = new Map(order.items.map((i) => [i.productId, i]))
-    const newIds = [...new Set(items.map((i) => i.productId).filter((id) => !current.has(id)))]
-    const found = new Map((await this.products.findByIds(newIds)).map((p) => [p.id, p]))
-    const missing = newIds.find((id) => !found.has(id))
-    if (missing) throw new OrderProductUnavailableError()
+    const current = new Map(order.items.map((i) => [i.lineKey, i]))
+    const keptOf = (i: EditOrderItemsInput['items'][number]) => {
+      const kept = current.get(i.lineKey ?? i.productId)
+      return kept && kept.productId === i.productId ? kept : null
+    }
+    const newIds = [...new Set(items.filter((i) => !keptOf(i)).map((i) => i.productId))]
+    const [products, kits] = await Promise.all([
+      this.products.findByIds(newIds),
+      this.kits.load(newIds.map((productId) => ({ productId, selections: [] }))),
+    ])
+    const found = new Map(products.map((p) => [p.id, p]))
+    if (newIds.some((id) => !found.has(id))) throw new OrderProductUnavailableError()
 
-    const lines: OrderItem[] = items.map(({ productId, quantity }) => {
-      const kept = current.get(productId)
-      if (kept) return { ...kept, quantity }
-      const p = found.get(productId)!
+    const lines: OrderItem[] = items.map((i) => {
+      const kept = keptOf(i)
+      if (kept) return { ...kept, quantity: i.quantity }
+      const p = found.get(i.productId)!
+      let contents
+      try {
+        contents = kits.contentsFor(p.id, [])
+      } catch (err) {
+        if (!(err instanceof KitSelectionError)) throw err
+        throw new InvalidOrderItemsError(`"${p.name}" tem cores à escolha da cliente: peça para ela comprar pela loja.`)
+      }
       return {
+        lineKey: p.id,
+        kitContents: contents
+          ? contents.map((c) => ({
+              productId: c.product.id,
+              name: c.product.name,
+              colorName: c.product.colorName,
+              colorHex: c.product.colorHex,
+              quantity: c.quantity,
+              chosen: false,
+            }))
+          : null,
         productId: p.id,
         productName: p.name,
         sku: p.sku,
         imageUrl: p.imageUrl,
         unitPriceCents: p.priceCents,
-        quantity,
+        quantity: i.quantity,
       }
     })
 

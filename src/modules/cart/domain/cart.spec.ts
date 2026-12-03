@@ -50,7 +50,7 @@ describe('Cart', () => {
     const cart = Cart.create()
     cart.setQuantity('a', 1)
     cart.setQuantity('b', 1)
-    expect(cart.pruneUnavailable((id) => id === 'a')).toBe(true)
+    expect(cart.pruneUnavailable((l) => l.productId === 'a')).toBe(true)
     expect(cart.pruneUnavailable(() => true)).toBe(false)
     expect(cart.lines).toHaveLength(1)
   })
@@ -142,5 +142,37 @@ describe('Cart · frete', () => {
     cart.selectShipping(SEDEX)
     cart.applyCoupon('X')
     expect(cart.shippingOptionId).toBe('04014')
+  })
+})
+
+describe('Cart · kits com cores escolhidas', () => {
+  const rosa = { componentId: 'c1', productId: 'rosa' }
+  const preta = { componentId: 'c1', productId: 'preta' }
+
+  it('a mesma combinação (em qualquer ordem) soma na mesma linha; outra combinação vira outra linha', () => {
+    const cart = Cart.create()
+    const a = cart.addLine('kit', [rosa, preta], 1)
+    const b = cart.addLine('kit', [preta, rosa], 2)
+    expect(b.key).toBe(a.key)
+    expect(cart.quantityOf(a.key)).toBe(3)
+    const c = cart.addLine('kit', [rosa, rosa], 1)
+    expect(c.key).not.toBe(a.key)
+    expect(cart.lines).toHaveLength(2)
+    expect(cart.itemCount).toBe(4)
+  })
+
+  it('item comum usa o id do produto como chave', () => {
+    const cart = Cart.create()
+    expect(cart.addLine('scrunchie', [], 1).key).toBe('scrunchie')
+    cart.setQuantity('scrunchie', 4)
+    expect(cart.quantityOf('scrunchie')).toBe(4)
+  })
+
+  it('remove só a linha da combinação pedida', () => {
+    const cart = Cart.create()
+    const a = cart.addLine('kit', [rosa], 1)
+    cart.addLine('kit', [preta], 1)
+    cart.removeItem(a.key)
+    expect(cart.lines.map((l) => l.selections[0].productId)).toEqual(['preta'])
   })
 })

@@ -44,7 +44,8 @@ const SELECT = `
          o.shipping_address, o.delivered_at, o.created_at,
          s.status AS shipment_status, s.tracking_number, s.tracking_url, s.last_event,
          (SELECT json_agg(json_build_object('name', i.product_name, 'quantity', i.quantity, 'image', i.image_url,
-                                            'colorName', p.color_name, 'colorHex', p.color_hex)
+                                            'colorName', p.color_name, 'colorHex', p.color_hex,
+                                            'kitContents', i.kit_contents)
                           ORDER BY i.product_name)
             FROM order_items i LEFT JOIN products p ON p.id = i.product_id
            WHERE i.order_id = o.id) AS items,

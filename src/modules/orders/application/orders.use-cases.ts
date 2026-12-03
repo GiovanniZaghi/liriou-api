@@ -78,7 +78,18 @@ export class PlaceOrderUseCase implements UseCase<PlaceOrderInput, Order> {
       },
       couponCode: coupon?.code ?? null,
       giftWrap: cart.giftWrap,
-      items: view.items.map(({ product, quantity }) => ({
+      items: view.items.map(({ key, product, contents, quantity }) => ({
+        lineKey: key,
+        kitContents: contents
+          ? contents.map((c) => ({
+              productId: c.product.id,
+              name: c.product.name,
+              colorName: c.product.colorName,
+              colorHex: c.product.colorHex,
+              quantity: c.quantity,
+              chosen: c.chosen,
+            }))
+          : null,
         productId: product.id,
         productName: product.name,
         sku: product.sku,

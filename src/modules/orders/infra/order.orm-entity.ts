@@ -1,6 +1,6 @@
 import { Column, CreateDateColumn, Entity, PrimaryColumn, UpdateDateColumn } from 'typeorm'
 import type { ShippingAddress } from '../../cart/domain/checkout-data'
-import { OrderStatus, type OrderShipping } from '../domain/order'
+import { OrderStatus, type OrderKitContent, type OrderShipping } from '../domain/order'
 
 @Entity({ name: 'orders' })
 export class OrderOrmEntity {
@@ -81,8 +81,15 @@ export class OrderItemOrmEntity {
   @PrimaryColumn({ type: 'uuid', name: 'order_id' })
   orderId: string
 
-  @PrimaryColumn({ type: 'uuid', name: 'product_id' })
+  @PrimaryColumn({ type: 'varchar', length: 120, name: 'line_key' })
+  lineKey: string
+
+  @Column({ type: 'uuid', name: 'product_id' })
   productId: string
+
+  /** Conteúdo de 1 kit na compra (null = item comum) */
+  @Column({ type: 'jsonb', name: 'kit_contents', nullable: true })
+  kitContents: OrderKitContent[] | null
 
   @Column({ type: 'varchar', length: 160, name: 'product_name' })
   productName: string

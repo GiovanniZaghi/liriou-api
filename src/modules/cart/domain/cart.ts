@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { BusinessRuleError, ValidationError } from '../../../shared/domain/domain-error'
 import type { Customer, ShippingAddress } from './checkout-data'
 
@@ -17,10 +17,30 @@ export enum CheckoutStage {
   ORDERED = 'ordered',
 }
 
+/** Cor escolhida para uma unidade de uma parte do kit */
+export interface CartSelection {
+  componentId: string
+  productId: string
+}
+
 export interface CartLine {
+  /** Identifica a linha: o id do produto para itens comuns; kit com cores escolhidas = produto + combinação */
+  key: string
   productId: string
   quantity: number
+  /** Cores escolhidas (só kits com escolha; vazio nos demais) */
+  selections: CartSelection[]
   addedAt: Date
+}
+
+/** Mesma combinação de cores = mesma linha (soma a quantidade); outra combinação = outra linha. */
+export function cartLineKey(productId: string, selections: readonly CartSelection[]): string {
+  if (!selections.length) return productId
+  const canonical = [...selections]
+    .map((s) => `${s.componentId}=${s.productId}`)
+    .sort()
+    .join(',')
+  return `${productId}:${createHash('sha256').update(canonical).digest('hex').slice(0, 16)}`
 }
 
 /** Frete cotado e escolhido pela cliente (o preço vem da transportadora, nunca do front). */
@@ -90,37 +110,62 @@ export class Cart {
     return new Cart(props)
   }
 
-  quantityOf(productId: string): number {
-    return this.props.lines.find((l) => l.productId === productId)?.quantity ?? 0
+  line(key: string): CartLine | null {
+    return this.props.lines.find((l) => l.key === key) ?? null
   }
 
-  /** Define a quantidade exata; 0 remove o item. */
-  setQuantity(productId: string, quantity: number): void {
+  quantityOf(key: string): number {
+    return this.line(key)?.quantity ?? 0
+  }
+
+  /** Soma `quantity` à linha deste produto + combinação de cores (cria a linha se não existir). Devolve a linha. */
+  addLine(productId: string, selections: readonly CartSelection[], quantity: number): CartLine {
+    const key = cartLineKey(productId, selections)
+    const next = this.quantityOf(key) + quantity
+    if (!this.line(key)) {
+      this.assertQuantity(next)
+      if (this.props.lines.length >= MAX_DISTINCT_ITEMS) throw new ValidationError({ productId: 'A sacola atingiu o limite de itens' })
+      this.assertOpen()
+      const ordered = [...selections].map(({ componentId, productId: id }) => ({ componentId, productId: id }))
+      this.changeLines([...this.props.lines, { key, productId, quantity: next, selections: ordered, addedAt: new Date() }])
+    } else {
+      this.setQuantity(key, next)
+    }
+    return this.line(key)!
+  }
+
+  /**
+   * Define a quantidade exata da linha; 0 remove.
+   * Uma chave que ainda não está na sacola é tratada como item comum (chave = id do produto).
+   */
+  setQuantity(key: string, quantity: number): void {
     this.assertOpen()
+    this.assertQuantity(quantity)
+    if (quantity === 0) return this.removeItem(key)
+
+    const existing = this.line(key)
+    if (!existing) {
+      this.addLine(key, [], quantity)
+      return
+    }
+    this.changeLines(this.props.lines.map((l) => (l.key === key ? { ...l, quantity } : l)))
+  }
+
+  removeItem(key: string): void {
+    this.assertOpen()
+    this.changeLines(this.props.lines.filter((l) => l.key !== key))
+  }
+
+  private assertQuantity(quantity: number) {
     if (!Number.isInteger(quantity) || quantity < 0 || quantity > MAX_QUANTITY_PER_ITEM) {
       throw new ValidationError({ quantity: `Quantidade deve ser entre 0 e ${MAX_QUANTITY_PER_ITEM}` })
     }
-    if (quantity === 0) return this.removeItem(productId)
-
-    const existing = this.props.lines.find((l) => l.productId === productId)
-    if (!existing && this.props.lines.length >= MAX_DISTINCT_ITEMS) {
-      throw new ValidationError({ productId: 'A sacola atingiu o limite de itens' })
-    }
-    const lines = existing
-      ? this.props.lines.map((l) => (l.productId === productId ? { ...l, quantity } : l))
-      : [...this.props.lines, { productId, quantity, addedAt: new Date() }]
-    this.changeLines(lines)
-  }
-
-  removeItem(productId: string): void {
-    this.assertOpen()
-    this.changeLines(this.props.lines.filter((l) => l.productId !== productId))
   }
 
   /** Remove itens cujo produto saiu do catálogo. Retorna true se algo mudou. */
-  pruneUnavailable(isAvailable: (productId: string) => boolean): boolean {
+  pruneUnavailable(isAvailable: (line: CartLine) => boolean): boolean {
     if (this.isOrdered) return false
-    const lines = this.props.lines.filter((l) => isAvailable(l.productId))
+    const lines = this.props.lines.filter((l) => isAvailable(l))
     if (lines.length === this.props.lines.length) return false
     this.changeLines(lines)
     return true

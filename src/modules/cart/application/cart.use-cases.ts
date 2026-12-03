@@ -3,8 +3,16 @@ import { ValidationError } from '../../../shared/domain/domain-error'
 import type { UseCase } from '../../../shared/application/use-case'
 import { InsufficientStockError } from '../../products/domain/product.errors'
 import { ProductRepository } from '../../products/domain/product.repository'
-import { Cart, MAX_QUANTITY_PER_ITEM } from '../domain/cart'
-import { CartNotFoundError, InvalidCouponError, ProductUnavailableError } from '../domain/cart.errors'
+import { KitContentsLoader } from '../../products/application/kit-contents'
+import { KitSelectionError, normalizeSelections } from '../../products/domain/kit-composition'
+import { Cart, cartLineKey, MAX_QUANTITY_PER_ITEM, type CartSelection } from '../domain/cart'
+import {
+  CartLineNotFoundError,
+  CartNotFoundError,
+  InvalidCouponError,
+  KitItemUnavailableError,
+  ProductUnavailableError,
+} from '../domain/cart.errors'
 import { CartRepository } from '../domain/cart.repository'
 import { parseAddress, parseCustomer, type Customer, type ShippingAddress } from '../domain/checkout-data'
 import { CartShippingQuoter, type CartShippingQuote } from './cart-shipping'
@@ -29,21 +37,33 @@ export class CartMutator {
   }
 }
 
-/** Garante que o produto existe, está ativo e tem estoque para a quantidade pedida. */
+/**
+ * Garante que o produto existe, está ativo e tem estoque para a quantidade pedida.
+ * Kit: as cores escolhidas precisam completar o kit, ser do modelo certo e estar disponíveis.
+ */
 @Injectable()
 export class CartItemPolicy {
-  constructor(private readonly products: ProductRepository) {}
+  constructor(
+    private readonly products: ProductRepository,
+    private readonly kits: KitContentsLoader,
+  ) {}
 
-  async assertCanHold(productId: string, quantity: number) {
+  async assertCanHold(productId: string, quantity: number, selections: readonly CartSelection[] = []) {
     const product = await this.products.findById(productId)
     if (!product || !product.isActive) throw new ProductUnavailableError()
     if (!product.canFulfill(quantity)) throw new InsufficientStockError(product.stock, quantity)
+
+    const contents = (await this.kits.load([{ productId, selections }])).contentsFor(productId, selections)
+    const soldOut = contents?.find((c) => !c.product.canFulfill(c.quantity * quantity))
+    if (soldOut) throw new KitItemUnavailableError(soldOut.product.name)
   }
 }
 
 export interface CartItemInput {
   productId: string
   quantity: number
+  /** Cores escolhidas no kit (uma por unidade de cada parte "escolha") */
+  selections?: CartSelection[]
 }
 
 @Injectable()
@@ -52,6 +72,7 @@ export class CreateCartUseCase implements UseCase<{ items?: CartItemInput[] }, C
     private readonly carts: CartRepository,
     private readonly products: ProductRepository,
     private readonly assembler: CartViewAssembler,
+    private readonly kits: KitContentsLoader,
   ) {}
 
   /** Itens opcionais: permitem migrar uma sacola antiga do navegador. Itens indisponíveis são ignorados. */
@@ -60,10 +81,17 @@ export class CreateCartUseCase implements UseCase<{ items?: CartItemInput[] }, C
     const available = new Map(
       (await this.products.findByIds(items.map((i) => i.productId))).filter((p) => p.isActive).map((p) => [p.id, p]),
     )
-    for (const { productId, quantity } of items) {
+    const kits = await this.kits.load(items.map((i) => ({ productId: i.productId, selections: i.selections ?? [] })))
+    for (const { productId, quantity, selections = [] } of items) {
       const product = available.get(productId)
       if (!product || product.stock <= 0) continue
-      cart.setQuantity(productId, Math.min(quantity, product.stock, MAX_QUANTITY_PER_ITEM))
+      try {
+        kits.contentsFor(productId, selections)
+      } catch (err) {
+        if (err instanceof KitSelectionError) continue // kit sem as cores escolhidas: fica de fora
+        throw err
+      }
+      cart.addLine(productId, normalizeSelections(selections), Math.min(quantity, product.stock, MAX_QUANTITY_PER_ITEM))
     }
     await this.carts.save(cart)
     return this.assembler.assemble(cart)
@@ -91,36 +119,40 @@ export class AddCartItemUseCase implements UseCase<{ cartId: string } & CartItem
     private readonly policy: CartItemPolicy,
   ) {}
 
-  execute({ cartId, productId, quantity }: { cartId: string } & CartItemInput) {
+  execute({ cartId, productId, quantity, selections = [] }: { cartId: string } & CartItemInput) {
+    const ordered = normalizeSelections(selections)
     return this.mutator.mutate(cartId, async (cart) => {
-      const next = cart.quantityOf(productId) + quantity
-      await this.policy.assertCanHold(productId, next)
-      cart.setQuantity(productId, next)
+      const next = cart.quantityOf(cartLineKey(productId, ordered)) + quantity
+      await this.policy.assertCanHold(productId, next, ordered)
+      cart.addLine(productId, ordered, quantity)
     })
   }
 }
 
+/** Quantidade exata de uma linha (por chave). Chave nova = item comum (o id do produto). */
 @Injectable()
-export class SetCartItemQuantityUseCase implements UseCase<{ cartId: string } & CartItemInput, CartView> {
+export class SetCartItemQuantityUseCase implements UseCase<{ cartId: string; key: string; quantity: number }, CartView> {
   constructor(
     private readonly mutator: CartMutator,
     private readonly policy: CartItemPolicy,
   ) {}
 
-  execute({ cartId, productId, quantity }: { cartId: string } & CartItemInput) {
+  execute({ cartId, key, quantity }: { cartId: string; key: string; quantity: number }) {
     return this.mutator.mutate(cartId, async (cart) => {
-      if (quantity > 0) await this.policy.assertCanHold(productId, quantity)
-      cart.setQuantity(productId, quantity)
+      const line = cart.line(key)
+      if (!line && key.includes(':')) throw new CartLineNotFoundError()
+      if (quantity > 0) await this.policy.assertCanHold(line?.productId ?? key, quantity, line?.selections ?? [])
+      cart.setQuantity(key, quantity)
     })
   }
 }
 
 @Injectable()
-export class RemoveCartItemUseCase implements UseCase<{ cartId: string; productId: string }, CartView> {
+export class RemoveCartItemUseCase implements UseCase<{ cartId: string; key: string }, CartView> {
   constructor(private readonly mutator: CartMutator) {}
 
-  execute({ cartId, productId }: { cartId: string; productId: string }) {
-    return this.mutator.mutate(cartId, (cart) => cart.removeItem(productId))
+  execute({ cartId, key }: { cartId: string; key: string }) {
+    return this.mutator.mutate(cartId, (cart) => cart.removeItem(key))
   }
 }
 

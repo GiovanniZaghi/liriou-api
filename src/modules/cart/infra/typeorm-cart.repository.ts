@@ -27,7 +27,13 @@ export class TypeOrmCartRepository extends CartRepository {
       // Sacolas antigas (frete fixo) só têm o código: sem cotação, a cliente escolhe de novo
       shipping: row.shipping ?? null,
       id: cartId,
-      lines: lines.map(({ productId, quantity, addedAt }) => ({ productId, quantity, addedAt })),
+      lines: lines.map(({ lineKey, productId, quantity, selections, addedAt }) => ({
+        key: lineKey,
+        productId,
+        quantity,
+        selections: selections ?? [],
+        addedAt,
+      })),
     })
   }
 
@@ -45,7 +51,16 @@ export class TypeOrmCartRepository extends CartRepository {
       if (lines.length) {
         await em
           .getRepository(CartItemOrmEntity)
-          .insert(lines.map((l) => ({ cartId: cart.id, productId: l.productId, quantity: l.quantity, addedAt: l.addedAt })))
+          .insert(
+            lines.map((l) => ({
+              cartId: cart.id,
+              lineKey: l.key,
+              productId: l.productId,
+              quantity: l.quantity,
+              selections: l.selections,
+              addedAt: l.addedAt,
+            })),
+          )
       }
     })
   }

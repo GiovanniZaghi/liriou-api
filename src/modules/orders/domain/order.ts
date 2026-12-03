@@ -9,8 +9,23 @@ export enum OrderStatus {
   CANCELADO = 'cancelado',
 }
 
+/** Uma peça de dentro do kit, congelada na compra (nome/cor como estavam) */
+export interface OrderKitContent {
+  productId: string
+  name: string
+  colorName: string | null
+  colorHex: string | null
+  quantity: number
+  /** true = cor escolhida pela cliente */
+  chosen: boolean
+}
+
 /** Foto do item no momento da compra */
 export interface OrderItem {
+  /** Identifica a linha: id do produto, ou produto + cores escolhidas (o mesmo kit pode vir em 2 linhas) */
+  lineKey: string
+  /** O que vem em 1 unidade do kit (null = item comum) */
+  kitContents: OrderKitContent[] | null
   productId: string
   productName: string
   sku: string
@@ -161,8 +176,8 @@ export class Order {
 
   private static validateItems(items: OrderItem[]) {
     if (items.length === 0) throw new InvalidOrderItemsError('O pedido precisa de pelo menos 1 item.')
-    const ids = new Set(items.map((i) => i.productId))
-    if (ids.size !== items.length) throw new InvalidOrderItemsError('O mesmo produto aparece duas vezes. Junte numa linha só.')
+    const keys = new Set(items.map((i) => i.lineKey))
+    if (keys.size !== items.length) throw new InvalidOrderItemsError('O mesmo produto aparece duas vezes. Junte numa linha só.')
     for (const i of items) {
       if (!Number.isInteger(i.quantity) || i.quantity < 1 || i.quantity > MAX_ITEM_QUANTITY) {
         throw new InvalidOrderItemsError(`Quantidade de "${i.productName}" deve ser de 1 a ${MAX_ITEM_QUANTITY}.`)

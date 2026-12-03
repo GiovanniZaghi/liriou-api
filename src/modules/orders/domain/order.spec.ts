@@ -2,6 +2,8 @@ import { Order, OrderStatus, type OrderItem, type OrderProps } from './order'
 import { InvalidOrderItemsError, OrderCancelledError, OrderNotPaidError } from './order.errors'
 
 const item = (productId: string, unitPriceCents: number, quantity = 1): OrderItem => ({
+  lineKey: productId,
+  kitContents: null,
   productId,
   productName: `Produto ${productId}`,
   sku: productId.toUpperCase(),

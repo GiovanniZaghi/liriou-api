@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Header, Param, ParseUUIDPipe, Post, Put } from '@nestjs/common'
+import { BadRequestException, Body, Controller, Delete, Get, Header, Injectable, Param, ParseUUIDPipe, Post, Put, type PipeTransform } from '@nestjs/common'
 import { ApiTags } from '@nestjs/swagger'
 import { Throttle } from '@nestjs/throttler'
 import {
@@ -19,6 +19,17 @@ import { SaveCheckoutCustomerDto, SaveCheckoutDeliveryDto } from './dto/checkout
 import { StoreSettings } from '../../domain/store-settings'
 import { presentCart, presentShippingQuote, presentStoreSettings } from './cart.presenter'
 import { ApplyCouponDto, CartItemDto, CreateCartDto, QuoteShippingDto, SelectShippingDto, SetGiftWrapDto, SetQuantityDto } from './dto/cart.dto'
+
+/** Chave de linha: id do produto, ou id do produto + ":" + 16 hex (kit com cores escolhidas) */
+const LINE_KEY_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(:[0-9a-f]{16})?$/i
+
+@Injectable()
+export class ParseLineKeyPipe implements PipeTransform<string, string> {
+  transform(value: string) {
+    if (!LINE_KEY_RE.test(value)) throw new BadRequestException('Item da sacola inválido')
+    return value.toLowerCase()
+  }
+}
 
 /**
  * Sacola anônima. O id (UUID v4, impossível de adivinhar) funciona como credencial:
@@ -54,25 +65,25 @@ export class CartsController {
     return presentCart(await this.getCart.execute(id))
   }
 
-  /** Soma `quantity` à quantidade atual do produto */
+  /** Soma `quantity` à linha do produto (kit: à linha daquela combinação de cores) */
   @Post(':id/items')
   async add(@Param('id', ParseUUIDPipe) cartId: string, @Body() dto: CartItemDto) {
     return presentCart(await this.addItem.execute({ cartId, ...dto }))
   }
 
-  /** Define a quantidade exata (0 remove) */
-  @Put(':id/items/:productId')
+  /** Define a quantidade exata da linha (0 remove). `key` = items[].key da sacola (para item comum, o id do produto) */
+  @Put(':id/items/:key')
   async set(
     @Param('id', ParseUUIDPipe) cartId: string,
-    @Param('productId', ParseUUIDPipe) productId: string,
+    @Param('key', ParseLineKeyPipe) key: string,
     @Body() { quantity }: SetQuantityDto,
   ) {
-    return presentCart(await this.setQuantity.execute({ cartId, productId, quantity }))
+    return presentCart(await this.setQuantity.execute({ cartId, key, quantity }))
   }
 
-  @Delete(':id/items/:productId')
-  async remove(@Param('id', ParseUUIDPipe) cartId: string, @Param('productId', ParseUUIDPipe) productId: string) {
-    return presentCart(await this.removeItem.execute({ cartId, productId }))
+  @Delete(':id/items/:key')
+  async remove(@Param('id', ParseUUIDPipe) cartId: string, @Param('key', ParseLineKeyPipe) key: string) {
+    return presentCart(await this.removeItem.execute({ cartId, key }))
   }
 
   @Put(':id/coupon')

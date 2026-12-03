@@ -8,7 +8,9 @@ import { shippingLabel, type ShippingQuote } from '../../../shipping/domain/ship
 export function presentCart({ cart, items, coupon, pricing }: CartView) {
   return {
     id: cart.id,
-    items: items.map(({ product, quantity, lineTotalCents, available }) => ({
+    items: items.map(({ key, product, selections, contents, notice, quantity, lineTotalCents, available }) => ({
+      /** Use nas rotas PUT/DELETE /items/:key */
+      key,
       productId: product.id,
       slug: product.slug,
       name: product.name,
@@ -18,6 +20,20 @@ export function presentCart({ cart, items, coupon, pricing }: CartView) {
       quantity,
       lineTotal: toReais(lineTotalCents),
       available,
+      notice,
+      selections,
+      /** O que vem em 1 kit (null = item comum) */
+      contents: contents
+        ? contents.map((c) => ({
+            productId: c.product.id,
+            name: c.product.name,
+            colorName: c.product.colorName,
+            colorHex: c.product.colorHex,
+            image: c.product.imageUrl,
+            quantity: c.quantity,
+            chosen: c.chosen,
+          }))
+        : null,
     })),
     itemCount: cart.itemCount,
     giftWrap: cart.giftWrap,

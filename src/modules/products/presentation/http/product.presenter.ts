@@ -2,10 +2,56 @@ import { toCents, toReais } from '../../../../shared/domain/money'
 import { isoDate } from '../../../../shared/presentation/http/format'
 import { DEFAULT_PACKAGE, type Product, type ProductDetails } from '../../domain/product'
 import type { StockMovement } from '../../domain/stock-movement'
+import type { CatalogContext } from '../../application/use-cases/catalog.use-cases'
+import type { KitComposition } from '../../domain/kit-composition'
+import type { ProductGroup } from '../../domain/product-group'
 import type { CreateProductDto, UpdateProductDto } from './dto/product.dto'
 
+/** Peça/cor como a vitrine mostra (sem SKU nem quantidade em estoque) */
+function presentSwatch(p: Product) {
+  return {
+    id: p.id,
+    name: p.name,
+    colorName: p.colorName,
+    colorHex: p.colorHex,
+    image: p.imageUrl,
+    inStock: p.isActive && p.inStock,
+  }
+}
+
+type Swatch = ReturnType<typeof presentSwatch>
+type CatalogKitComponent =
+  | { id: string; quantity: number; kind: 'fixed'; product: Swatch }
+  | { id: string; quantity: number; kind: 'choice'; group: { slug: string; name: string }; options: Swatch[] }
+
+/** Itens do kit para a vitrine: peças fixas e partes em que a cliente escolhe a cor */
+function presentKitComponents(kit: Product, ctx: CatalogContext): CatalogKitComponent[] {
+  const composition = ctx.composition(kit.id)
+  if (!composition || composition.isEmpty) return []
+  return composition.components.flatMap((c): CatalogKitComponent[] => {
+    if (c.productId) {
+      const product = ctx.componentProduct(c.productId)
+      return product ? [{ id: c.id, quantity: c.quantity, kind: 'fixed' as const, product: presentSwatch(product) }] : []
+    }
+    const group = ctx.group(c.groupId!)
+    if (!group) return []
+    return [
+      {
+        id: c.id,
+        quantity: c.quantity,
+        kind: 'choice' as const,
+        group: { slug: group.slug, name: group.name },
+        options: ctx.options(group.id).map(presentSwatch),
+      },
+    ]
+  })
+}
+
 /** Visão pública da vitrine: sem SKU, quantidade em estoque ou dados internos. */
-export function presentCatalogProduct(p: Product) {
+export function presentCatalogProduct(p: Product, ctx: CatalogContext) {
+  const group = ctx.groupOf(p.id)
+  const components = presentKitComponents(p, ctx)
+  const isKit = p.kit !== null || components.length > 0
   return {
     id: p.id,
     slug: p.slug,
@@ -20,10 +66,23 @@ export function presentCatalogProduct(p: Product) {
     image: p.imageUrl,
     hoverImage: p.hoverImageUrl ?? p.imageUrl,
     gallery: p.gallery,
-    kit: p.kit,
-    inStock: p.inStock,
+    /** Modelo que junta as cores num card só (null = produto solto) */
+    group: group ? { slug: group.slug, name: group.name } : null,
+    kit: isKit ? { tag: '', contents: '', perks: [], note: '', ...(p.kit ?? {}), components } : null,
+    inStock: isKit ? ctx.kitAvailable(p) : p.inStock,
     /** Para ordenar por "Novidades" na vitrine */
     createdAt: isoDate(p.createdAt),
+  }
+}
+
+export function presentProductGroup(g: ProductGroup) {
+  return { id: g.id, slug: g.slug, name: g.name, productIds: [...g.productIds], updatedAt: isoDate(g.updatedAt) }
+}
+
+export function presentKitComposition(c: KitComposition) {
+  return {
+    kitId: c.kitId,
+    components: c.components.map((x) => ({ id: x.id, quantity: x.quantity, productId: x.productId, groupId: x.groupId })),
   }
 }
 

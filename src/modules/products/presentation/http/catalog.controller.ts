@@ -16,13 +16,14 @@ export class CatalogController {
   @Get()
   @Header('Cache-Control', 'public, max-age=30, stale-while-revalidate=300')
   async list(@Query() query: CatalogQueryDto) {
-    const products = await this.listCatalog.execute(query)
-    return { data: products.map(presentCatalogProduct) }
+    const { products, context } = await this.listCatalog.execute(query)
+    return { data: products.map((p) => presentCatalogProduct(p, context)) }
   }
 
   @Get(':slug')
   @Header('Cache-Control', 'public, max-age=30, stale-while-revalidate=300')
   async get(@Param('slug') slug: string) {
-    return presentCatalogProduct(await this.getCatalogProduct.execute(slug))
+    const { product, context } = await this.getCatalogProduct.execute(slug)
+    return presentCatalogProduct(product, context)
   }
 }

@@ -22,8 +22,10 @@ export function presentOrder(o: Order) {
     couponCode: o.couponCode,
     giftWrap: o.giftWrap,
     items: o.items.map((i) => ({
+      lineKey: i.lineKey,
       productId: i.productId,
       name: i.productName,
+      kitContents: i.kitContents,
       image: i.imageUrl,
       unitPrice: toReais(i.unitPriceCents),
       quantity: i.quantity,

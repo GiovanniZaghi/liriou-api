@@ -2,15 +2,24 @@ import { Injectable } from '@nestjs/common'
 import type { Coupon } from '../../coupons/domain/coupon'
 import { CouponUnavailableError } from '../../coupons/domain/coupon'
 import { CouponRepository } from '../../coupons/domain/coupon.repository'
+import { KitContentsLoader, type KitContent } from '../../products/application/kit-contents'
+import { KitSelectionError } from '../../products/domain/kit-composition'
 import type { Product } from '../../products/domain/product'
 import { ProductRepository } from '../../products/domain/product.repository'
-import type { Cart } from '../domain/cart'
+import type { Cart, CartSelection } from '../domain/cart'
 import { CartRepository } from '../domain/cart.repository'
 import { priceCart, type CartPricing } from '../domain/cart-pricing'
 import { StoreSettings } from '../domain/store-settings'
 
 export interface CartViewItem {
+  /** Chave da linha na sacola (id do produto, ou produto + cores escolhidas no kit) */
+  key: string
   product: Product
+  selections: CartSelection[]
+  /** O que vem em 1 kit (null = item comum) */
+  contents: KitContent[] | null
+  /** Por que o item não pode seguir (ex.: falta escolher as cores do kit) */
+  notice: string | null
   quantity: number
   lineTotalCents: number
   /** false quando o estoque atual não cobre a quantidade (checkout deve bloquear) */
@@ -45,6 +54,7 @@ export class CartViewAssembler {
     private readonly carts: CartRepository,
     private readonly coupons: CouponRepository,
     private readonly settings: StoreSettings,
+    private readonly kits: KitContentsLoader,
   ) {}
 
   async assemble(cart: Cart): Promise<CartView> {
@@ -54,15 +64,30 @@ export class CartViewAssembler {
     ])
     const byId = new Map(found.filter((p) => p.isActive).map((p) => [p.id, p]))
 
-    if (cart.pruneUnavailable((id) => byId.has(id))) await this.carts.save(cart)
+    if (cart.pruneUnavailable((line) => byId.has(line.productId))) await this.carts.save(cart)
 
-    const items = cart.lines.map((line) => {
+    const kits = await this.kits.load(cart.lines.map((l) => ({ productId: l.productId, selections: l.selections })))
+    const items = cart.lines.map((line): CartViewItem => {
       const product = byId.get(line.productId)!
+      let contents: KitContent[] | null = null
+      let notice: string | null = null
+      try {
+        contents = kits.contentsFor(product.id, line.selections)
+      } catch (err) {
+        if (!(err instanceof KitSelectionError)) throw err
+        notice = err.message
+      }
+      const soldOut = contents?.find((c) => !c.product.canFulfill(c.quantity * line.quantity))
+      if (soldOut) notice = `"${soldOut.product.name}" está esgotado. Remova e escolha outra cor.`
       return {
+        key: line.key,
         product,
+        selections: [...line.selections],
+        contents,
+        notice,
         quantity: line.quantity,
         lineTotalCents: product.priceCents * line.quantity,
-        available: product.canFulfill(line.quantity),
+        available: !notice && product.canFulfill(line.quantity),
       }
     })
     const lines = items.map((i) => ({ unitPriceCents: i.product.priceCents, quantity: i.quantity }))

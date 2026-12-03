@@ -10,7 +10,7 @@ import {
   type AdminOrderRow,
 } from '../application/admin-orders.query'
 import { fulfillmentStage } from '../domain/fulfillment'
-import { OrderStatus } from '../domain/order'
+import { OrderStatus, type OrderKitContent } from '../domain/order'
 
 /** Fuso usado para "pedidos de hoje". */
 const TIME_ZONE = 'America/Sao_Paulo'
@@ -157,11 +157,11 @@ export class SqlAdminOrdersQuery extends AdminOrdersQuery {
 
     const [items, payments] = await Promise.all([
       this.db.query(
-        `SELECT i.product_id, i.product_name, i.sku, i.image_url, i.unit_price_cents, i.quantity,
+        `SELECT i.line_key, i.kit_contents, i.product_id, i.product_name, i.sku, i.image_url, i.unit_price_cents, i.quantity,
                 p.color_name, p.color_hex
            FROM order_items i
            LEFT JOIN products p ON p.id = i.product_id
-          WHERE i.order_id = $1 ORDER BY i.product_name`,
+          WHERE i.order_id = $1 ORDER BY i.product_name, i.line_key`,
         [id],
       ),
       this.db.query(
@@ -179,6 +179,8 @@ export class SqlAdminOrdersQuery extends AdminOrdersQuery {
       shippingLabel: raw.shipping_option_label,
       couponCode: raw.coupon_code,
       items: items.map((i: Record<string, unknown>) => ({
+        lineKey: i.line_key as string,
+        kitContents: (i.kit_contents as OrderKitContent[] | null) ?? null,
         productId: i.product_id as string,
         name: i.product_name as string,
         sku: i.sku as string,

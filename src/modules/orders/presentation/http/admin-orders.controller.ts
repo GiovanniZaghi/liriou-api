@@ -63,6 +63,12 @@ export class ListAdminOrdersQueryDto extends PaginationQueryDto {
 }
 
 export class EditOrderItemDto {
+  /** Linha que já estava no pedido (items[].lineKey do detalhe) */
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  lineKey?: string
+
   @IsUUID('all', { message: 'Produto inválido' })
   productId: string
 
@@ -90,6 +96,8 @@ function presentEditResult({ order, previousTotalCents, saved }: EditOrderItemsR
   return {
     saved,
     items: order.items.map((i) => ({
+      lineKey: i.lineKey,
+      kitContents: i.kitContents,
       productId: i.productId,
       name: i.productName,
       sku: i.sku,
@@ -138,6 +146,8 @@ function presentAdminOrderDetail(o: AdminOrderDetail) {
     shippingLabel: o.shippingLabel,
     couponCode: o.couponCode,
     items: o.items.map((i) => ({
+      lineKey: i.lineKey,
+      kitContents: i.kitContents,
       productId: i.productId,
       name: i.name,
       sku: i.sku,

@@ -70,8 +70,11 @@ export class SqlReviewsQuery extends ReviewsQuery {
            FROM order_reviews r
            JOIN orders o ON o.id = r.order_id
           WHERE r.status = $1
+            -- O produto ou qualquer cor do mesmo modelo (a avaliação vale para o modelo todo)
             AND EXISTS (SELECT 1 FROM order_items i JOIN products p ON p.id = i.product_id
-                         WHERE i.order_id = o.id AND p.slug = $2)
+                          JOIN products t ON t.slug = $2
+                         WHERE i.order_id = o.id
+                           AND (p.id = t.id OR (t.group_id IS NOT NULL AND p.group_id = t.group_id)))
           ORDER BY (r.comment IS NOT NULL) DESC, r.created_at DESC`,
         [ReviewStatus.APROVADA, slug],
       )

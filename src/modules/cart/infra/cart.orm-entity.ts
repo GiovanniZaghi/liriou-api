@@ -1,6 +1,6 @@
 import { Column, CreateDateColumn, Entity, PrimaryColumn, UpdateDateColumn } from 'typeorm'
 import type { Customer, ShippingAddress } from '../domain/checkout-data'
-import { CheckoutStage, type SelectedShipping } from '../domain/cart'
+import { CheckoutStage, type CartSelection, type SelectedShipping } from '../domain/cart'
 
 @Entity({ name: 'carts' })
 export class CartOrmEntity {
@@ -54,11 +54,18 @@ export class CartItemOrmEntity {
   @PrimaryColumn({ type: 'uuid', name: 'cart_id' })
   cartId: string
 
-  @PrimaryColumn({ type: 'uuid', name: 'product_id' })
+  /** id do produto (item comum) ou produto + combinação de cores (kit) */
+  @PrimaryColumn({ type: 'varchar', length: 120, name: 'line_key' })
+  lineKey: string
+
+  @Column({ type: 'uuid', name: 'product_id' })
   productId: string
 
   @Column({ type: 'integer' })
   quantity: number
+
+  @Column({ type: 'jsonb', default: () => `'[]'::jsonb` })
+  selections: CartSelection[]
 
   @Column({ type: 'timestamptz', name: 'added_at' })
   addedAt: Date

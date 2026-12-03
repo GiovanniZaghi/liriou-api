@@ -2,6 +2,16 @@ import { Type } from 'class-transformer'
 import { ArrayMaxSize, IsArray, IsBoolean, IsInt, IsOptional, IsString, IsUUID, Max, MaxLength, Min, ValidateNested } from 'class-validator'
 import { MAX_DISTINCT_ITEMS, MAX_QUANTITY_PER_ITEM } from '../../../domain/cart'
 
+export class CartSelectionDto {
+  /** Parte do kit (kit.components[].id na vitrine) */
+  @IsUUID()
+  componentId: string
+
+  /** Cor escolhida (produto do modelo daquela parte) */
+  @IsUUID()
+  productId: string
+}
+
 export class CartItemDto {
   @IsUUID()
   productId: string
@@ -10,6 +20,14 @@ export class CartItemDto {
   @Min(1)
   @Max(MAX_QUANTITY_PER_ITEM)
   quantity: number = 1
+
+  /** Kit com escolha de cores: uma entrada por unidade de cada parte "escolha" */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(20)
+  @ValidateNested({ each: true })
+  @Type(() => CartSelectionDto)
+  selections?: CartSelectionDto[]
 }
 
 export class CreateCartDto {

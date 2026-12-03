@@ -23,7 +23,15 @@ export interface CustomerOrderView {
   status: OrderStatus
   stage: FulfillmentStage
   totalCents: Cents
-  items: { name: string; quantity: number; image: string; colorName: string | null; colorHex: string | null }[]
+  items: {
+    name: string
+    quantity: number
+    image: string
+    colorName: string | null
+    colorHex: string | null
+    /** O que veio no kit (null = item comum) */
+    kitContents: { name: string; colorName: string | null; colorHex: string | null; quantity: number; chosen: boolean }[] | null
+  }[]
   shipping: { label: string; pickup: boolean; deliveryDays: number | null }
   tracking: { number: string | null; url: string | null; lastEvent: TrackingEvent | null } | null
   giftWrap: boolean

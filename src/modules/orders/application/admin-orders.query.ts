@@ -2,7 +2,7 @@ import type { Paginated, PageRequest } from '../../../shared/application/paginat
 import type { Cents } from '../../../shared/domain/money'
 import type { ShippingAddress } from '../../cart/domain/checkout-data'
 import type { FulfillmentStage } from '../domain/fulfillment'
-import type { OrderStatus } from '../domain/order'
+import type { OrderKitContent, OrderStatus } from '../domain/order'
 
 /**
  * Lado de leitura (CQRS) dos pedidos no dashboard.
@@ -71,6 +71,9 @@ export interface AdminOrderDetail extends AdminOrderRow {
   shippingLabel: string
   couponCode: string | null
   items: {
+    lineKey: string
+    /** Conteúdo de 1 kit como foi comprado (null = item comum) */
+    kitContents: OrderKitContent[] | null
     productId: string
     name: string
     sku: string
