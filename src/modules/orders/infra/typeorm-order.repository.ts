@@ -38,6 +38,8 @@ export class TypeOrmOrderRepository extends OrderRepository {
         couponCode: order.couponCode,
         giftWrap: order.giftWrap,
         deliveredAt: order.deliveredAt,
+        hiddenAt: order.hiddenAt,
+        itemsEditedAt: order.itemsEditedAt,
         ...order.totals,
         createdAt: order.createdAt,
         updatedAt: order.updatedAt,
@@ -47,8 +49,11 @@ export class TypeOrmOrderRepository extends OrderRepository {
     })
   }
 
-  async updateDelivery(order: Order) {
-    await this.orders.update({ id: order.id }, { deliveredAt: order.deliveredAt, updatedAt: order.updatedAt })
+  async updateVisibility(order: Order) {
+    await this.orders.update(
+      { id: order.id },
+      { deliveredAt: order.deliveredAt, hiddenAt: order.hiddenAt, updatedAt: order.updatedAt },
+    )
   }
 
   async updateStatus(order: Order) {
@@ -82,6 +87,8 @@ export class TypeOrmOrderRepository extends OrderRepository {
       couponCode: row.couponCode,
       giftWrap: row.giftWrap,
       deliveredAt: row.deliveredAt,
+      hiddenAt: row.hiddenAt,
+      itemsEditedAt: row.itemsEditedAt,
       items: lines.map(({ orderId: _o, ...item }) => item),
       totals: {
         subtotalCents: row.subtotalCents,

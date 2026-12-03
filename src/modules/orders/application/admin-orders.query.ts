@@ -17,7 +17,7 @@ export interface AdminOrderFilters {
   toShip?: boolean
   /** Todos os pedidos de uma cliente (tela de clientes) */
   email?: string
-  /** true = só os ocultos (entregues). Sem isso, a fila esconde os entregues (exceto em busca e na tela da cliente). */
+  /** true = aba Ocultos (entregues + ocultados à mão). Sem isso, a fila esconde os dois (os entregues voltam numa busca). */
   hidden?: boolean
 }
 
@@ -48,8 +48,10 @@ export interface AdminOrderRow {
   shipment: AdminOrderShipmentRef | null
   /** Etapa que a cliente vê (Recebido → Pago → Separando → Enviado → Entregue) */
   stage: FulfillmentStage
-  /** Entregue / recebido pela cliente: pedido oculto da fila */
+  /** Entregue / recebido pela cliente: sai da fila */
   deliveredAt: Date | null
+  /** Ocultado à mão (ex.: teste): sai da fila e dos indicadores */
+  hiddenAt: Date | null
   createdAt: Date
 }
 
@@ -68,9 +70,21 @@ export interface AdminOrderDetail extends AdminOrderRow {
   shippingAddress: ShippingAddress
   shippingLabel: string
   couponCode: string | null
-  items: { productId: string; name: string; sku: string; image: string; unitPriceCents: Cents; quantity: number }[]
+  items: {
+    productId: string
+    name: string
+    sku: string
+    image: string
+    unitPriceCents: Cents
+    quantity: number
+    /** Cor atual do produto no estoque (o nome do produto nem sempre traz a cor) */
+    colorName: string | null
+    colorHex: string | null
+  }[]
   totals: { subtotalCents: Cents; discountCents: Cents; shippingCents: Cents; totalCents: Cents }
   payments: AdminOrderPayment[]
+  /** Última troca de itens feita no dashboard */
+  itemsEditedAt: Date | null
   updatedAt: Date
 }
 
@@ -84,7 +98,7 @@ export interface AdminOrdersSummary {
   paidValueCents: Cents
   awaitingValueCents: Cents
   today: number
-  /** Entregues (aba Ocultos) */
+  /** Na aba Ocultos (entregues + ocultados à mão) */
   hidden: number
 }
 

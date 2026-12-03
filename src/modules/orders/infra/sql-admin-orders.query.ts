@@ -21,7 +21,7 @@ const ROW_SELECT = `
   o.shipping_address, o.total_cents, o.gift_wrap, o.created_at,
   (SELECT COALESCE(SUM(i.quantity), 0)::int FROM order_items i WHERE i.order_id = o.id) AS item_count,
   pay.method AS payment_method, pay.status AS payment_status, pay.installments AS payment_installments,
-  s.status AS shipment_status, s.tracking_number, s.last_event->>'description' AS last_event, o.delivered_at`
+  s.status AS shipment_status, s.tracking_number, s.last_event->>'description' AS last_event, o.delivered_at, o.hidden_at`
 
 const ROW_FROM = `
   FROM orders o
@@ -50,6 +50,7 @@ interface RawRow {
   tracking_number: string | null
   last_event: string | null
   delivered_at: Date | null
+  hidden_at: Date | null
 }
 
 @Injectable()
@@ -59,16 +60,17 @@ export class SqlAdminOrdersQuery extends AdminOrdersQuery {
   }
 
   async summary() {
+    // Pedidos ocultos à mão (testes) não entram nos indicadores; "hidden" conta tudo que está na aba Ocultos
     const [r] = await this.db.query(
-      `SELECT count(*)::int AS total,
-              count(*) FILTER (WHERE o.status = $1)::int AS awaiting,
-              count(*) FILTER (WHERE o.status = $2)::int AS paid,
-              count(*) FILTER (WHERE o.status = $3)::int AS cancelled,
-              count(*) FILTER (WHERE o.status = $2 AND o.delivered_at IS NULL AND NOT EXISTS (SELECT 1 FROM shipments s WHERE s.order_id = o.id))::int AS to_ship,
-              count(*) FILTER (WHERE o.delivered_at IS NOT NULL)::int AS hidden,
-              COALESCE(SUM(o.total_cents) FILTER (WHERE o.status = $2), 0)::bigint AS paid_value,
-              COALESCE(SUM(o.total_cents) FILTER (WHERE o.status = $1), 0)::bigint AS awaiting_value,
-              count(*) FILTER (WHERE (o.created_at AT TIME ZONE $4)::date = (now() AT TIME ZONE $4)::date)::int AS today
+      `SELECT count(*) FILTER (WHERE o.hidden_at IS NULL)::int AS total,
+              count(*) FILTER (WHERE o.hidden_at IS NULL AND o.status = $1)::int AS awaiting,
+              count(*) FILTER (WHERE o.hidden_at IS NULL AND o.status = $2)::int AS paid,
+              count(*) FILTER (WHERE o.hidden_at IS NULL AND o.status = $3)::int AS cancelled,
+              count(*) FILTER (WHERE o.hidden_at IS NULL AND o.status = $2 AND o.delivered_at IS NULL AND NOT EXISTS (SELECT 1 FROM shipments s WHERE s.order_id = o.id))::int AS to_ship,
+              count(*) FILTER (WHERE o.delivered_at IS NOT NULL OR o.hidden_at IS NOT NULL)::int AS hidden,
+              COALESCE(SUM(o.total_cents) FILTER (WHERE o.hidden_at IS NULL AND o.status = $2), 0)::bigint AS paid_value,
+              COALESCE(SUM(o.total_cents) FILTER (WHERE o.hidden_at IS NULL AND o.status = $1), 0)::bigint AS awaiting_value,
+              count(*) FILTER (WHERE o.hidden_at IS NULL AND (o.created_at AT TIME ZONE $4)::date = (now() AT TIME ZONE $4)::date)::int AS today
          FROM orders o`,
       [OrderStatus.AGUARDANDO_PAGAMENTO, OrderStatus.PAGO, OrderStatus.CANCELADO, TIME_ZONE],
     )
@@ -95,9 +97,14 @@ export class SqlAdminOrdersQuery extends AdminOrdersQuery {
 
     if (status) where.push(`o.status = ${param(status)}`)
     if (toShip) where.push(`o.status = ${param(OrderStatus.PAGO)} AND s.id IS NULL`)
-    // Ocultos = entregues. A fila principal esconde; busca e tela da cliente mostram tudo.
-    if (hidden) where.push('o.delivered_at IS NOT NULL')
-    else if (!email && !q?.trim()) where.push('o.delivered_at IS NULL')
+    // Aba Ocultos = entregues + ocultados à mão (testes).
+    // Fila principal: sem os dois; numa busca, os entregues aparecem (com selo) para achar pedido antigo.
+    // A tela da cliente (email) mostra tudo.
+    if (hidden) where.push('(o.delivered_at IS NOT NULL OR o.hidden_at IS NOT NULL)')
+    else if (!email) {
+      where.push('o.hidden_at IS NULL')
+      if (!q?.trim()) where.push('o.delivered_at IS NULL')
+    }
     if (email) where.push(`lower(o.customer_email) = lower(${param(email)})`)
 
     const term = q?.trim().replace(/^#/, '')
@@ -137,10 +144,11 @@ export class SqlAdminOrdersQuery extends AdminOrdersQuery {
       subtotal_cents: number
       discount_cents: number
       shipping_cents: number
+      items_edited_at: Date | null
       updated_at: Date
     })[] = await this.db.query(
       `SELECT ${ROW_SELECT}, o.shipping_option_label, o.coupon_code, o.customer_birth_date::text,
-              o.subtotal_cents, o.discount_cents, o.shipping_cents, o.updated_at
+              o.subtotal_cents, o.discount_cents, o.shipping_cents, o.items_edited_at, o.updated_at
          ${ROW_FROM}
         WHERE o.id = $1`,
       [id],
@@ -149,8 +157,11 @@ export class SqlAdminOrdersQuery extends AdminOrdersQuery {
 
     const [items, payments] = await Promise.all([
       this.db.query(
-        `SELECT product_id, product_name, sku, image_url, unit_price_cents, quantity
-           FROM order_items WHERE order_id = $1 ORDER BY product_name`,
+        `SELECT i.product_id, i.product_name, i.sku, i.image_url, i.unit_price_cents, i.quantity,
+                p.color_name, p.color_hex
+           FROM order_items i
+           LEFT JOIN products p ON p.id = i.product_id
+          WHERE i.order_id = $1 ORDER BY i.product_name`,
         [id],
       ),
       this.db.query(
@@ -174,6 +185,8 @@ export class SqlAdminOrdersQuery extends AdminOrdersQuery {
         image: i.image_url as string,
         unitPriceCents: Number(i.unit_price_cents),
         quantity: Number(i.quantity),
+        colorName: (i.color_name as string | null) ?? null,
+        colorHex: (i.color_hex as string | null) ?? null,
       })),
       totals: {
         subtotalCents: raw.subtotal_cents,
@@ -190,6 +203,7 @@ export class SqlAdminOrdersQuery extends AdminOrdersQuery {
         installments: Number(p.installments),
         createdAt: p.created_at as Date,
       })),
+      itemsEditedAt: raw.items_edited_at,
       updatedAt: raw.updated_at,
     }
   }
@@ -218,6 +232,7 @@ function toRow(r: RawRow): AdminOrderRow {
         : null,
     }),
     deliveredAt: r.delivered_at,
+    hiddenAt: r.hidden_at,
     createdAt: r.created_at,
   }
 }

@@ -29,3 +29,21 @@ export class OrderNotPaidError extends BusinessRuleError {
     super('Só pedidos pagos podem ser marcados como entregues', 'ORDER_NOT_PAID')
   }
 }
+
+export class OrderCancelledError extends BusinessRuleError {
+  constructor() {
+    super('Pedido cancelado não pode ser alterado', 'ORDER_CANCELLED')
+  }
+}
+
+export class InvalidOrderItemsError extends ValidationError {
+  constructor(message: string) {
+    super({ items: message }, message)
+  }
+}
+
+export class OrderProductUnavailableError extends BusinessRuleError {
+  constructor(name?: string) {
+    super(name ? `O produto "${name}" não existe mais no estoque.` : 'Produto não encontrado no estoque.', 'ORDER_PRODUCT_UNAVAILABLE')
+  }
+}

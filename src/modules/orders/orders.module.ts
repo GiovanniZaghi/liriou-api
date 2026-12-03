@@ -3,14 +3,17 @@ import { JwtModule } from '@nestjs/jwt'
 import { TypeOrmModule } from '@nestjs/typeorm'
 import { AuthModule } from '../auth/auth.module'
 import { CartModule } from '../cart/cart.module'
+import { ProductsModule } from '../products/products.module'
 import { AdminOrdersQuery } from './application/admin-orders.query'
 import {
   GetAdminOrderUseCase,
   GetOrdersSummaryUseCase,
+  HideOrderUseCase,
   ListAdminOrdersUseCase,
   MarkOrderDeliveredUseCase,
   UnhideOrderUseCase,
 } from './application/admin-orders.use-cases'
+import { EditOrderItemsUseCase } from './application/edit-order-items.use-case'
 import { CustomerOrdersQuery } from './application/customer-orders.query'
 import { CustomerLoginUseCase, ListCustomerOrdersUseCase } from './application/customer-orders.use-cases'
 import { GetOrderUseCase, PlaceOrderUseCase } from './application/orders.use-cases'
@@ -27,7 +30,7 @@ import { CustomerOrdersController } from './presentation/http/customer-orders.co
 import { OrdersController } from './presentation/http/orders.controller'
 
 @Module({
-  imports: [TypeOrmModule.forFeature([OrderOrmEntity, OrderItemOrmEntity]), CartModule, AuthModule, JwtModule.register({})],
+  imports: [TypeOrmModule.forFeature([OrderOrmEntity, OrderItemOrmEntity]), CartModule, ProductsModule, AuthModule, JwtModule.register({})],
   controllers: [OrdersController, AdminOrdersController, CustomerOrdersController],
   providers: [
     { provide: OrderRepository, useClass: TypeOrmOrderRepository },
@@ -45,7 +48,9 @@ import { OrdersController } from './presentation/http/orders.controller'
     ListAdminOrdersUseCase,
     GetAdminOrderUseCase,
     MarkOrderDeliveredUseCase,
+    HideOrderUseCase,
     UnhideOrderUseCase,
+    EditOrderItemsUseCase,
   ],
   // Avaliações usam a sessão da cliente e a leitura do pedido
   exports: [OrderRepository, CustomerOrdersQuery, CustomerTokenService, CustomerAuthGuard],

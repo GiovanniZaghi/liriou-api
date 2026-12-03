@@ -63,6 +63,12 @@ export class OrderOrmEntity {
   @Column({ type: 'timestamptz', name: 'delivered_at', nullable: true })
   deliveredAt: Date | null
 
+  @Column({ type: 'timestamptz', name: 'hidden_at', nullable: true })
+  hiddenAt: Date | null
+
+  @Column({ type: 'timestamptz', name: 'items_edited_at', nullable: true })
+  itemsEditedAt: Date | null
+
   @CreateDateColumn({ type: 'timestamptz', name: 'created_at' })
   createdAt: Date
 

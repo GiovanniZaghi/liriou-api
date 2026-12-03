@@ -42,7 +42,7 @@ export class GetAdminOrderUseCase implements UseCase<string, AdminOrderDetail> {
   }
 }
 
-/** Check "Entregue / Recebido pela cliente": oculta o pedido da fila principal. */
+/** Check "Entregue / Recebido pela cliente": tira o pedido da fila principal (vai para Ocultos). */
 @Injectable()
 export class MarkOrderDeliveredUseCase implements UseCase<string, void> {
   constructor(private readonly orders: OrderRepository) {}
@@ -50,11 +50,23 @@ export class MarkOrderDeliveredUseCase implements UseCase<string, void> {
   async execute(id: string) {
     const order = await this.orders.findById(id)
     if (!order) throw new OrderNotFoundError()
-    if (order.markDelivered()) await this.orders.updateDelivery(order)
+    if (order.markDelivered()) await this.orders.updateVisibility(order)
   }
 }
 
-/** "Desocultar": desfaz o entregue e o pedido volta para a fila. */
+/** "Ocultar" (ex.: pedido de teste): sai da fila principal e dos indicadores. */
+@Injectable()
+export class HideOrderUseCase implements UseCase<string, void> {
+  constructor(private readonly orders: OrderRepository) {}
+
+  async execute(id: string) {
+    const order = await this.orders.findById(id)
+    if (!order) throw new OrderNotFoundError()
+    if (order.hide()) await this.orders.updateVisibility(order)
+  }
+}
+
+/** "Desocultar": o pedido volta para a fila ativa (desfaz oculto e entregue). */
 @Injectable()
 export class UnhideOrderUseCase implements UseCase<string, void> {
   constructor(private readonly orders: OrderRepository) {}
@@ -62,6 +74,6 @@ export class UnhideOrderUseCase implements UseCase<string, void> {
   async execute(id: string) {
     const order = await this.orders.findById(id)
     if (!order) throw new OrderNotFoundError()
-    if (order.unmarkDelivered()) await this.orders.updateDelivery(order)
+    if (order.unhide()) await this.orders.updateVisibility(order)
   }
 }

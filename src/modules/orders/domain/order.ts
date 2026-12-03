@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { Cents } from '../../../shared/domain/money'
 import type { Customer, ShippingAddress } from '../../cart/domain/checkout-data'
-import { OrderNotPaidError } from './order.errors'
+import { InvalidOrderItemsError, OrderCancelledError, OrderNotPaidError } from './order.errors'
 
 export enum OrderStatus {
   AGUARDANDO_PAGAMENTO = 'aguardando_pagamento',
@@ -53,21 +53,30 @@ export interface OrderProps {
   totals: OrderTotals
   /** Entregue / recebido pela cliente (marcado no dashboard). Some da fila principal. */
   deliveredAt: Date | null
+  /** Ocultado à mão no dashboard (ex.: pedido de teste). Some da fila e dos indicadores. */
+  hiddenAt: Date | null
+  /** Última troca de itens feita no dashboard (cor/produto a pedido da cliente) */
+  itemsEditedAt: Date | null
   createdAt: Date
   updatedAt: Date
 }
+
+/** Limite por item numa edição pelo dashboard */
+export const MAX_ITEM_QUANTITY = 99
 
 /** Pedido (agregado). Nasce aguardando pagamento; o gateway muda o status depois. */
 export class Order {
   private constructor(private readonly props: OrderProps) {}
 
-  static place(input: Omit<OrderProps, 'id' | 'status' | 'deliveredAt' | 'createdAt' | 'updatedAt'>): Order {
+  static place(input: Omit<OrderProps, 'id' | 'status' | 'deliveredAt' | 'hiddenAt' | 'itemsEditedAt' | 'createdAt' | 'updatedAt'>): Order {
     const now = new Date()
     return new Order({
       ...input,
       id: randomUUID(),
       status: OrderStatus.AGUARDANDO_PAGAMENTO,
       deliveredAt: null,
+      hiddenAt: null,
+      itemsEditedAt: null,
       createdAt: now,
       updatedAt: now,
     })
@@ -88,6 +97,8 @@ export class Order {
   get items(): readonly OrderItem[] { return this.props.items }
   get totals() { return this.props.totals }
   get deliveredAt() { return this.props.deliveredAt }
+  get hiddenAt() { return this.props.hiddenAt }
+  get itemsEditedAt() { return this.props.itemsEditedAt }
   get itemCount() { return this.props.items.reduce((s, i) => s + i.quantity, 0) }
   get createdAt() { return this.props.createdAt }
   get updatedAt() { return this.props.updatedAt }
@@ -111,12 +122,53 @@ export class Order {
     return true
   }
 
-  /** Desfaz o "entregue" (marcado por engano): o pedido volta para a fila. */
-  unmarkDelivered(): boolean {
-    if (!this.props.deliveredAt) return false
+  /** Oculta da fila principal sem marcar como entregue (ex.: pedido de teste). Qualquer status. Idempotente. */
+  hide(): boolean {
+    if (this.props.hiddenAt) return false
+    this.props.hiddenAt = new Date()
+    this.props.updatedAt = new Date()
+    return true
+  }
+
+  /**
+   * "Desocultar": devolve o pedido à fila ativa. Desfaz o oculto e também o entregue
+   * (marcado por engano), senão ele continuaria fora da fila.
+   */
+  unhide(): boolean {
+    if (!this.props.hiddenAt && !this.props.deliveredAt) return false
+    this.props.hiddenAt = null
     this.props.deliveredAt = null
     this.props.updatedAt = new Date()
     return true
+  }
+
+  /**
+   * Troca os itens a pedido da cliente (outra cor/produto, quantidade) e recalcula os valores.
+   * Frete fica como foi cobrado; o desconto é recalculado por `discountFor` (nunca maior que o subtotal).
+   */
+  replaceItems(items: OrderItem[], discountFor: (subtotalCents: Cents) => Cents): void {
+    if (this.props.status === OrderStatus.CANCELADO) throw new OrderCancelledError()
+    Order.validateItems(items)
+
+    const subtotalCents = items.reduce((s, i) => s + i.unitPriceCents * i.quantity, 0)
+    const discountCents = Math.min(Math.max(discountFor(subtotalCents), 0), subtotalCents)
+    const shippingCents = this.props.totals.shippingCents
+    this.props.items = items.map((i) => ({ ...i }))
+    this.props.totals = { subtotalCents, discountCents, shippingCents, totalCents: subtotalCents - discountCents + shippingCents }
+    this.props.itemsEditedAt = new Date()
+    this.props.updatedAt = new Date()
+  }
+
+  private static validateItems(items: OrderItem[]) {
+    if (items.length === 0) throw new InvalidOrderItemsError('O pedido precisa de pelo menos 1 item.')
+    const ids = new Set(items.map((i) => i.productId))
+    if (ids.size !== items.length) throw new InvalidOrderItemsError('O mesmo produto aparece duas vezes. Junte numa linha só.')
+    for (const i of items) {
+      if (!Number.isInteger(i.quantity) || i.quantity < 1 || i.quantity > MAX_ITEM_QUANTITY) {
+        throw new InvalidOrderItemsError(`Quantidade de "${i.productName}" deve ser de 1 a ${MAX_ITEM_QUANTITY}.`)
+      }
+      if (!Number.isInteger(i.unitPriceCents) || i.unitPriceCents < 0) throw new InvalidOrderItemsError('Preço inválido.')
+    }
   }
 
   /** Pagamento estornado/devolvido: o pedido deixa de valer. */
