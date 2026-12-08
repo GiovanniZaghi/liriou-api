@@ -1,3 +1,4 @@
+import { DuplicateProductUseCase } from './application/use-cases/duplicate-product.use-case'
 import { Module } from '@nestjs/common'
 import { TypeOrmModule } from '@nestjs/typeorm'
 import { AuthModule } from '../auth/auth.module'
@@ -56,6 +57,7 @@ import { CatalogController } from './presentation/http/catalog.controller'
     CreateProductUseCase,
     UpdateProductUseCase,
     DeleteProductUseCase,
+    DuplicateProductUseCase,
     RegisterStockMovementUseCase,
     ListStockMovementsUseCase,
     GetInventorySummaryUseCase,

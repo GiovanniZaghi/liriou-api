@@ -17,6 +17,7 @@ import {
   ListStockMovementsUseCase,
   RegisterStockMovementUseCase,
 } from '../../application/use-cases/stock.use-cases'
+import { DuplicateProductUseCase } from '../../application/use-cases/duplicate-product.use-case'
 import { CreateProductDto, CreateStockMovementDto, ListProductsQueryDto, UpdateProductDto } from './dto/product.dto'
 import {
   presentAdminProduct,
@@ -37,6 +38,7 @@ export class AdminProductsController {
     private readonly createProduct: CreateProductUseCase,
     private readonly updateProduct: UpdateProductUseCase,
     private readonly deleteProduct: DeleteProductUseCase,
+    private readonly duplicateProduct: DuplicateProductUseCase,
     private readonly registerMovement: RegisterStockMovementUseCase,
     private readonly listMovements: ListStockMovementsUseCase,
     private readonly getSummary: GetInventorySummaryUseCase,
@@ -68,6 +70,12 @@ export class AdminProductsController {
       adminId: admin.id,
     })
     return presentAdminProduct(product)
+  }
+
+  /** Duplicar anúncio: cópia oculta, estoque 0, mesmo modelo e mesmos itens de kit */
+  @Post(':id/duplicate')
+  async duplicate(@Param('id', ParseUUIDPipe) id: string) {
+    return presentAdminProduct(await this.duplicateProduct.execute(id))
   }
 
   @Patch(':id')
