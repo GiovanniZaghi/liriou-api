@@ -9,8 +9,13 @@ export const ProductMapper = {
     return Product.restore({ ...props, gallery: row.gallery ?? [] })
   },
 
+  /**
+   * Saldo e reserva ficam de fora: só mudam por movimentação (com lock). Assim salvar uma edição feita
+   * sobre uma leitura antiga não desfaz uma venda que aconteceu no meio (produto novo nasce com 0).
+   */
   toOrm(product: Product): ProductOrmEntity {
-    return Object.assign(new ProductOrmEntity(), product.toSnapshot())
+    const { stock: _stock, reserved: _reserved, ...rest } = product.toSnapshot()
+    return Object.assign(new ProductOrmEntity(), rest)
   },
 }
 
@@ -23,6 +28,7 @@ export const StockMovementMapper = {
     return Object.assign(new StockMovementOrmEntity(), {
       id: m.id,
       productId: m.productId,
+      orderId: m.orderId,
       type: m.type,
       quantity: m.quantity,
       balanceAfter: m.balanceAfter,

@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common'
-import { InjectRepository } from '@nestjs/typeorm'
-import { Repository } from 'typeorm'
+import { InjectDataSource, InjectRepository } from '@nestjs/typeorm'
+import { DataSource, Repository } from 'typeorm'
+import { currentManager } from '../../../shared/infra/persistence/transaction-context'
 import { pageOffset, type PageRequest } from '../../../shared/application/pagination'
 import { escapeLike } from '../../../shared/infra/persistence/escape-like'
 import { Coupon } from '../domain/coupon'
@@ -9,7 +10,10 @@ import { CouponOrmEntity } from './coupon.orm-entity'
 
 @Injectable()
 export class TypeOrmCouponRepository extends CouponRepository {
-  constructor(@InjectRepository(CouponOrmEntity) private readonly repo: Repository<CouponOrmEntity>) {
+  constructor(
+    @InjectRepository(CouponOrmEntity) private readonly repo: Repository<CouponOrmEntity>,
+    @InjectDataSource() private readonly dataSource: DataSource,
+  ) {
     super()
   }
 
@@ -47,7 +51,9 @@ export class TypeOrmCouponRepository extends CouponRepository {
   }
 
   async registerUse(id: string) {
-    const result = await this.repo
+    // Na transação do pedido, se houver: se a reserva falhar, o uso do cupom é desfeito junto
+    const result = await currentManager(this.dataSource)
+      .getRepository(CouponOrmEntity)
       .createQueryBuilder()
       .update()
       .set({ usedCount: () => 'used_count + 1' })

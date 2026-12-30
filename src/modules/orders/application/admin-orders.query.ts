@@ -1,7 +1,7 @@
 import type { Paginated, PageRequest } from '../../../shared/application/pagination'
 import type { Cents } from '../../../shared/domain/money'
 import type { ShippingAddress } from '../../cart/domain/checkout-data'
-import type { FulfillmentStage } from '../domain/fulfillment'
+import type { ErpFulfillment, FulfillmentStage } from '../domain/fulfillment'
 import type { OrderKitContent, OrderStatus } from '../domain/order'
 
 /**
@@ -52,6 +52,11 @@ export interface AdminOrderRow {
   deliveredAt: Date | null
   /** Ocultado à mão (ex.: teste): sai da fila e dos indicadores */
   hiddenAt: Date | null
+  /** Nota fiscal e envio informados pelo ERP (Synk) */
+  erp: ErpFulfillment | null
+  paidAt: Date | null
+  /** Quando, quem (pagamento, vencimento, painel) e por quê */
+  cancellation: { at: Date; source: string; reason: string | null } | null
   createdAt: Date
 }
 

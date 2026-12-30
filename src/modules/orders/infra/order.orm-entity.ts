@@ -1,6 +1,6 @@
 import { Column, CreateDateColumn, Entity, PrimaryColumn, UpdateDateColumn } from 'typeorm'
 import type { ShippingAddress } from '../../cart/domain/checkout-data'
-import { OrderStatus, type OrderKitContent, type OrderShipping } from '../domain/order'
+import { CancelSource, OrderStatus, type OrderKitContent, type OrderShipping } from '../domain/order'
 
 @Entity({ name: 'orders' })
 export class OrderOrmEntity {
@@ -68,6 +68,18 @@ export class OrderOrmEntity {
 
   @Column({ type: 'timestamptz', name: 'items_edited_at', nullable: true })
   itemsEditedAt: Date | null
+
+  @Column({ type: 'timestamptz', name: 'paid_at', nullable: true })
+  paidAt: Date | null
+
+  @Column({ type: 'timestamptz', name: 'cancelled_at', nullable: true })
+  cancelledAt: Date | null
+
+  @Column({ type: 'varchar', length: 20, name: 'cancel_source', nullable: true })
+  cancelSource: CancelSource | null
+
+  @Column({ type: 'varchar', length: 300, name: 'cancel_reason', nullable: true })
+  cancelReason: string | null
 
   @CreateDateColumn({ type: 'timestamptz', name: 'created_at' })
   createdAt: Date

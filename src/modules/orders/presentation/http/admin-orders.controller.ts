@@ -24,6 +24,7 @@ import { PaginationQueryDto } from '../../../../shared/presentation/http/paginat
 import { JwtAuthGuard } from '../../../auth/presentation/http/jwt-auth.guard'
 import type { AdminOrderDetail, AdminOrderRow } from '../../application/admin-orders.query'
 import {
+  CancelOrderUseCase,
   GetAdminOrderUseCase,
   GetOrdersSummaryUseCase,
   HideOrderUseCase,
@@ -32,7 +33,15 @@ import {
   UnhideOrderUseCase,
 } from '../../application/admin-orders.use-cases'
 import { EditOrderItemsUseCase, type EditOrderItemsResult } from '../../application/edit-order-items.use-case'
-import { MAX_ITEM_QUANTITY, OrderStatus } from '../../domain/order'
+import { CANCEL_REASON_MAX, MAX_ITEM_QUANTITY, OrderStatus } from '../../domain/order'
+
+export class CancelOrderDto {
+  /** Motivo (opcional), aparece no pedido e no histórico de estoque */
+  @IsOptional()
+  @IsString()
+  @MaxLength(CANCEL_REASON_MAX)
+  reason?: string
+}
 
 export class ListAdminOrdersQueryDto extends PaginationQueryDto {
   /** Número do pedido, nome, e-mail, telefone ou CPF */
@@ -134,6 +143,11 @@ export function presentAdminOrderRow(o: AdminOrderRow) {
     stage: o.stage,
     deliveredAt: o.deliveredAt ? isoDate(new Date(o.deliveredAt)) : null,
     hiddenAt: o.hiddenAt ? isoDate(new Date(o.hiddenAt)) : null,
+    paidAt: o.paidAt ? isoDate(new Date(o.paidAt)) : null,
+    cancellation: o.cancellation
+      ? { at: isoDate(new Date(o.cancellation.at)), source: o.cancellation.source, reason: o.cancellation.reason }
+      : null,
+    erp: o.erp ? { ...o.erp, deliveredAt: o.erp.deliveredAt ? isoDate(new Date(o.erp.deliveredAt)) : null } : null,
     createdAt: isoDate(new Date(o.createdAt)),
   }
 }
@@ -192,6 +206,7 @@ export class AdminOrdersController {
     private readonly hide: HideOrderUseCase,
     private readonly unhide: UnhideOrderUseCase,
     private readonly editItems: EditOrderItemsUseCase,
+    private readonly cancelOrder: CancelOrderUseCase,
   ) {}
 
   /** Declarado antes de :id para não colidir com a rota */
@@ -237,6 +252,13 @@ export class AdminOrdersController {
   @HttpCode(204)
   async unhideOrder(@Param('id', ParseUUIDPipe) id: string) {
     await this.unhide.execute(id)
+  }
+
+  /** Cancela o pedido (libera/devolve o estoque). Idempotente: cancelar de novo não muda nada. */
+  @Post(':id/cancel')
+  @HttpCode(204)
+  async cancel(@Param('id', ParseUUIDPipe) id: string, @Body() { reason }: CancelOrderDto) {
+    await this.cancelOrder.execute({ id, reason })
   }
 
   /** Troca de itens (cor/produto/quantidade) com recálculo do valor. dryRun = só a prévia. */

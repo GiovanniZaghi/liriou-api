@@ -6,6 +6,7 @@ import { CartModule } from '../cart/cart.module'
 import { ProductsModule } from '../products/products.module'
 import { AdminOrdersQuery } from './application/admin-orders.query'
 import {
+  CancelOrderUseCase,
   GetAdminOrderUseCase,
   GetOrdersSummaryUseCase,
   HideOrderUseCase,
@@ -17,6 +18,7 @@ import { EditOrderItemsUseCase } from './application/edit-order-items.use-case'
 import { CustomerOrdersQuery } from './application/customer-orders.query'
 import { CustomerLoginUseCase, ListCustomerOrdersUseCase } from './application/customer-orders.use-cases'
 import { GetOrderUseCase, PlaceOrderUseCase } from './application/orders.use-cases'
+import { OrderLifecycle } from './application/order-lifecycle'
 import { CustomerTokenService } from './domain/customer-session'
 import { OrderRepository } from './domain/order.repository'
 import { OrderItemOrmEntity, OrderOrmEntity } from './infra/order.orm-entity'
@@ -51,8 +53,11 @@ import { OrdersController } from './presentation/http/orders.controller'
     HideOrderUseCase,
     UnhideOrderUseCase,
     EditOrderItemsUseCase,
+    CancelOrderUseCase,
+    // Pedido + estoque + eventos na mesma transação
+    OrderLifecycle,
   ],
   // Avaliações usam a sessão da cliente e a leitura do pedido
-  exports: [OrderRepository, CustomerOrdersQuery, CustomerTokenService, CustomerAuthGuard],
+  exports: [OrderRepository, OrderLifecycle, CustomerOrdersQuery, CustomerTokenService, CustomerAuthGuard],
 })
 export class OrdersModule {}

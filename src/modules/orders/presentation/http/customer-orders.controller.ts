@@ -30,6 +30,7 @@ export function presentCustomerOrder(o: CustomerOrderView) {
     items: o.items,
     shipping: o.shipping,
     tracking: o.tracking,
+    invoice: o.invoice,
     giftWrap: o.giftWrap,
     address: o.address,
     review: o.review ? { ...o.review, createdAt: isoDate(o.review.createdAt) } : null,

@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common'
 import type { UseCase } from '../../../../shared/application/use-case'
-import type { KitComposition } from '../../domain/kit-composition'
+import { buildableKits, type KitComposition } from '../../domain/kit-composition'
 import { KitCompositionRepository } from '../../domain/kit-composition.repository'
 import type { Product } from '../../domain/product'
 import { ProductCategory } from '../../domain/product-category'
@@ -35,15 +35,26 @@ export class CatalogContext {
   componentProduct(id: string) { return this.componentProducts.get(id) ?? null }
   options(groupId: string) { return this.groupOptions.get(groupId) ?? [] }
 
-  /** Kit montado só está disponível se o kit tem estoque e cada peça pode ser atendida */
+  /**
+   * Kit montado usa o estoque das peças (as mesmas vendidas soltas): disponível se dá para montar ao menos 1.
+   * Kit antigo, sem composição, continua com saldo próprio.
+   */
   kitAvailable(kit: Product): boolean {
-    if (!kit.inStock) return false
     const composition = this.composition(kit.id)
-    if (!composition) return true
-    return composition.components.every((c) => {
-      if (c.productId) return this.componentProduct(c.productId)?.canFulfill(c.quantity) ?? false
-      return this.options(c.groupId!).some((p) => p.inStock)
-    })
+    if (!composition || composition.isEmpty) return kit.inStock
+    const available = (id: string) => {
+      const p = this.componentProduct(id) ?? this.optionById(id)
+      return p?.isActive ? p.available : 0
+    }
+    return buildableKits(composition, available, (groupId) => this.options(groupId).map((p) => p.id)) > 0
+  }
+
+  private optionById(id: string) {
+    for (const list of this.groupOptions.values()) {
+      const found = list.find((p) => p.id === id)
+      if (found) return found
+    }
+    return null
   }
 }
 

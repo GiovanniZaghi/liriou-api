@@ -1,9 +1,12 @@
-import { Module } from '@nestjs/common'
+import { Global, Module } from '@nestjs/common'
 import { ConfigService } from '@nestjs/config'
 import { TypeOrmModule } from '@nestjs/typeorm'
 import type { Env } from '../../config/env'
+import { TransactionRunner } from '../../shared/application/transaction'
+import { TypeOrmTransactionRunner } from '../../shared/infra/persistence/transaction-context'
 import { buildTypeOrmOptions } from './typeorm.options'
 
+@Global()
 @Module({
   imports: [
     TypeOrmModule.forRootAsync({
@@ -17,5 +20,8 @@ import { buildTypeOrmOptions } from './typeorm.options'
         }),
     }),
   ],
+  // Transação compartilhada entre módulos (pedido + estoque + fila de webhooks)
+  providers: [{ provide: TransactionRunner, useClass: TypeOrmTransactionRunner }],
+  exports: [TransactionRunner],
 })
 export class DatabaseModule {}

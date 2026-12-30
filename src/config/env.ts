@@ -96,6 +96,19 @@ export class Env {
   @IsString()
   FRENET_WHITELABEL_URL?: string
 
+  /**
+   * Chave de 32 bytes em base64 para criptografar o segredo do webhook da integração (AES-256-GCM).
+   * Gere com: openssl rand -base64 32. Sem ela, o ERP não consegue cadastrar o webhook.
+   */
+  @IsOptional()
+  @IsString()
+  INTEGRATION_ENCRYPTION_KEY?: string
+
+  /** Nome da loja devolvido em GET /integration/v1/store (padrão: Líriou) */
+  @IsOptional()
+  @IsString()
+  STORE_NAME?: string
+
   /** URL pública da API (ex.: https://api.liriou.com.br/api/v1), usada nos webhooks */
   @IsOptional()
   @IsString()

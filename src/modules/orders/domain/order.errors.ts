@@ -42,6 +42,15 @@ export class InvalidOrderItemsError extends ValidationError {
   }
 }
 
+export class OrderItemsOutOfStockError extends BusinessRuleError {
+  constructor(readonly names: string[]) {
+    super(
+      names.length ? `Sem estoque disponível para: ${names.join(', ')}.` : 'Sem estoque disponível para os itens novos.',
+      'ORDER_ITEMS_OUT_OF_STOCK',
+    )
+  }
+}
+
 export class OrderProductUnavailableError extends BusinessRuleError {
   constructor(name?: string) {
     super(name ? `O produto "${name}" não existe mais no estoque.` : 'Produto não encontrado no estoque.', 'ORDER_PRODUCT_UNAVAILABLE')

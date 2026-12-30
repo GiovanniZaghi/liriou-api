@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { ValidationError } from '../../../shared/domain/domain-error'
 import type { Cents } from '../../../shared/domain/money'
 import type { Customer, ShippingAddress } from '../../cart/domain/checkout-data'
 import { InvalidOrderItemsError, OrderCancelledError, OrderNotPaidError } from './order.errors'
@@ -8,6 +9,18 @@ export enum OrderStatus {
   PAGO = 'pago',
   CANCELADO = 'cancelado',
 }
+
+/** Quem cancelou o pedido */
+export enum CancelSource {
+  /** Pagamento estornado/devolvido no gateway */
+  PAGAMENTO = 'pagamento',
+  /** Venceu sem pagamento (job automático) */
+  VENCIMENTO = 'vencimento',
+  /** Botão "Cancelar pedido" no painel */
+  PAINEL = 'painel',
+}
+
+export const CANCEL_REASON_MAX = 300
 
 /** Uma peça de dentro do kit, congelada na compra (nome/cor como estavam) */
 export interface OrderKitContent {
@@ -72,6 +85,10 @@ export interface OrderProps {
   hiddenAt: Date | null
   /** Última troca de itens feita no dashboard (cor/produto a pedido da cliente) */
   itemsEditedAt: Date | null
+  paidAt: Date | null
+  cancelledAt: Date | null
+  cancelSource: CancelSource | null
+  cancelReason: string | null
   createdAt: Date
   updatedAt: Date
 }
@@ -83,7 +100,13 @@ export const MAX_ITEM_QUANTITY = 99
 export class Order {
   private constructor(private readonly props: OrderProps) {}
 
-  static place(input: Omit<OrderProps, 'id' | 'status' | 'deliveredAt' | 'hiddenAt' | 'itemsEditedAt' | 'createdAt' | 'updatedAt'>): Order {
+  static place(
+    input: Omit<
+      OrderProps,
+      | 'id' | 'status' | 'deliveredAt' | 'hiddenAt' | 'itemsEditedAt'
+      | 'paidAt' | 'cancelledAt' | 'cancelSource' | 'cancelReason' | 'createdAt' | 'updatedAt'
+    >,
+  ): Order {
     const now = new Date()
     return new Order({
       ...input,
@@ -92,6 +115,10 @@ export class Order {
       deliveredAt: null,
       hiddenAt: null,
       itemsEditedAt: null,
+      paidAt: null,
+      cancelledAt: null,
+      cancelSource: null,
+      cancelReason: null,
       createdAt: now,
       updatedAt: now,
     })
@@ -114,6 +141,12 @@ export class Order {
   get deliveredAt() { return this.props.deliveredAt }
   get hiddenAt() { return this.props.hiddenAt }
   get itemsEditedAt() { return this.props.itemsEditedAt }
+  get paidAt() { return this.props.paidAt }
+  get cancelledAt() { return this.props.cancelledAt }
+  get cancelSource() { return this.props.cancelSource }
+  get cancelReason() { return this.props.cancelReason }
+  get isPaid() { return this.props.status === OrderStatus.PAGO }
+  get isCancelled() { return this.props.status === OrderStatus.CANCELADO }
   get itemCount() { return this.props.items.reduce((s, i) => s + i.quantity, 0) }
   get createdAt() { return this.props.createdAt }
   get updatedAt() { return this.props.updatedAt }
@@ -124,6 +157,22 @@ export class Order {
   markPaid(): boolean {
     if (!this.isAwaitingPayment) return false
     this.props.status = OrderStatus.PAGO
+    this.props.paidAt = new Date()
+    this.props.updatedAt = new Date()
+    return true
+  }
+
+  /**
+   * Pagamento aprovado depois que o pedido venceu (ex.: boleto compensado no fim do prazo).
+   * Só reabre o que o job cancelou por vencimento: o dinheiro entrou, a venda vale.
+   */
+  markPaidAfterExpiry(): boolean {
+    if (this.props.status !== OrderStatus.CANCELADO || this.props.cancelSource !== CancelSource.VENCIMENTO) return false
+    this.props.status = OrderStatus.PAGO
+    this.props.paidAt = new Date()
+    this.props.cancelledAt = null
+    this.props.cancelSource = null
+    this.props.cancelReason = null
     this.props.updatedAt = new Date()
     return true
   }
@@ -186,10 +235,17 @@ export class Order {
     }
   }
 
-  /** Pagamento estornado/devolvido: o pedido deixa de valer. */
-  cancel(): boolean {
+  /** O pedido deixa de valer (estorno, vencimento ou cancelamento no painel). Idempotente. */
+  cancel(source: CancelSource, reason?: string | null): boolean {
     if (this.props.status === OrderStatus.CANCELADO) return false
+    const text = reason?.trim() || null
+    if (text && text.length > CANCEL_REASON_MAX) {
+      throw new ValidationError({ reason: `Use no máximo ${CANCEL_REASON_MAX} caracteres` })
+    }
     this.props.status = OrderStatus.CANCELADO
+    this.props.cancelledAt = new Date()
+    this.props.cancelSource = source
+    this.props.cancelReason = text
     this.props.updatedAt = new Date()
     return true
   }

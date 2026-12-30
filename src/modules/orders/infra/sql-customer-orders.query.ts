@@ -10,7 +10,7 @@ import {
   type CustomerOrdersResult,
   type CustomerOrderView,
 } from '../application/customer-orders.query'
-import { fulfillmentStage } from '../domain/fulfillment'
+import { effectiveShipment, fulfillmentStage, type ErpFulfillment } from '../domain/fulfillment'
 import type { OrderStatus } from '../domain/order'
 
 /** Quantos pedidos a área da cliente mostra */
@@ -34,6 +34,9 @@ interface Raw {
   tracking_url: string | null
   last_event: TrackingEvent | null
   items: CustomerOrderView['items'] | null
+  erp_invoice: ErpFulfillment['invoice']
+  erp_shipment: ErpFulfillment['shipment']
+  erp_delivered_at: Date | null
   review: (Omit<CustomerOrderReview, 'createdAt'> & { createdAt: string }) | null
 }
 
@@ -43,6 +46,7 @@ const SELECT = `
          o.shipping_details->>'deliveryDays' AS delivery_days, o.gift_wrap, o.total_cents,
          o.shipping_address, o.delivered_at, o.created_at,
          s.status AS shipment_status, s.tracking_number, s.tracking_url, s.last_event,
+         f.invoice AS erp_invoice, f.shipment AS erp_shipment, f.delivered_at AS erp_delivered_at,
          (SELECT json_agg(json_build_object('name', i.product_name, 'quantity', i.quantity, 'image', i.image_url,
                                             'colorName', p.color_name, 'colorHex', p.color_hex,
                                             'kitContents', i.kit_contents)
@@ -52,7 +56,8 @@ const SELECT = `
          (SELECT json_build_object('rating', r.rating, 'comment', r.comment, 'status', r.status, 'createdAt', r.created_at)
             FROM order_reviews r WHERE r.order_id = o.id) AS review
     FROM orders o
-    LEFT JOIN shipments s ON s.order_id = o.id`
+    LEFT JOIN shipments s ON s.order_id = o.id
+    LEFT JOIN order_fulfillments f ON f.order_id = o.id`
 
 @Injectable()
 export class SqlCustomerOrdersQuery extends CustomerOrdersQuery {
@@ -87,17 +92,16 @@ export class SqlCustomerOrdersQuery extends CustomerOrdersQuery {
 const firstName = (name: string) => name.trim().split(/\s+/)[0]
 
 function toView(r: Raw): CustomerOrderView {
+  const frenet = r.shipment_status
+    ? { status: r.shipment_status, trackingNumber: r.tracking_number, lastEventDescription: r.last_event?.description ?? null }
+    : null
+  const erp = r.erp_shipment
+  const deliveredAt = r.delivered_at ?? r.erp_delivered_at
   return {
     id: r.id,
     number: Number(r.number),
     status: r.status,
-    stage: fulfillmentStage({
-      status: r.status,
-      deliveredAt: r.delivered_at,
-      shipment: r.shipment_status
-        ? { status: r.shipment_status, trackingNumber: r.tracking_number, lastEventDescription: r.last_event?.description ?? null }
-        : null,
-    }),
+    stage: fulfillmentStage({ status: r.status, deliveredAt, shipment: effectiveShipment(frenet, erp) }),
     totalCents: Number(r.total_cents),
     items: (r.items ?? []).map((i) => ({ ...i, quantity: Number(i.quantity) })),
     shipping: {
@@ -105,11 +109,19 @@ function toView(r: Raw): CustomerOrderView {
       pickup: isPickup(r.shipping_option_id),
       deliveryDays: r.delivery_days ? Number(r.delivery_days) : null,
     },
-    tracking: r.shipment_status ? { number: r.tracking_number, url: r.tracking_url, lastEvent: r.last_event } : null,
+    // Rastreio da etiqueta da Frenet; sem ela, o informado pelo ERP
+    tracking: r.shipment_status
+      ? { number: r.tracking_number, url: r.tracking_url, lastEvent: r.last_event }
+      : erp?.trackingCode || erp?.trackingUrl
+        ? { number: erp.trackingCode ?? null, url: erp.trackingUrl ?? null, lastEvent: null, carrier: erp.carrier ?? null }
+        : null,
+    invoice: r.erp_invoice
+      ? { number: r.erp_invoice.number ?? null, series: r.erp_invoice.series ?? null, key: r.erp_invoice.key, pdfUrl: r.erp_invoice.pdfUrl ?? null }
+      : null,
     giftWrap: r.gift_wrap,
     address: r.shipping_address,
     review: r.review ? { ...r.review, rating: Number(r.review.rating), createdAt: new Date(r.review.createdAt) } : null,
-    deliveredAt: r.delivered_at,
+    deliveredAt,
     createdAt: r.created_at,
   }
 }

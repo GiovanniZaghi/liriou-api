@@ -9,7 +9,10 @@ export class StockMovementOrmEntity {
   @Column({ type: 'uuid', name: 'product_id' })
   productId: string
 
-  @Column({ type: 'varchar', length: 10 })
+  @Column({ type: 'uuid', name: 'order_id', nullable: true })
+  orderId: string | null
+
+  @Column({ type: 'varchar', length: 12 })
   type: StockMovementType
 
   @Column({ type: 'integer' })

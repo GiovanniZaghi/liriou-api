@@ -57,6 +57,7 @@ function setup(products: Product[], groups: ProductGroup[] = [], compositions: K
     productRepo,
     groupRepo as unknown as ProductGroupRepository,
     kitRepo as unknown as KitCompositionRepository,
+    { publish: jest.fn(async () => {}) },
   )
   return { useCase, saved, groupRepo, kitRepo }
 }

@@ -33,7 +33,9 @@ export interface CustomerOrderView {
     kitContents: { name: string; colorName: string | null; colorHex: string | null; quantity: number; chosen: boolean }[] | null
   }[]
   shipping: { label: string; pickup: boolean; deliveryDays: number | null }
-  tracking: { number: string | null; url: string | null; lastEvent: TrackingEvent | null } | null
+  tracking: { number: string | null; url: string | null; lastEvent: TrackingEvent | null; carrier?: string | null } | null
+  /** Nota fiscal informada pelo ERP */
+  invoice: { number: string | null; series: string | null; key: string; pdfUrl: string | null } | null
   giftWrap: boolean
   address: ShippingAddress
   review: CustomerOrderReview | null

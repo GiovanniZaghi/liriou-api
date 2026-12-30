@@ -4,10 +4,17 @@ import type { Cents } from '../../../shared/domain/money'
 import { CouponRepository } from '../../coupons/domain/coupon.repository'
 import { KitContentsLoader } from '../../products/application/kit-contents'
 import { KitSelectionError } from '../../products/domain/kit-composition'
+import { StockUnavailableError } from '../../products/domain/order-stock'
 import { ProductRepository } from '../../products/domain/product.repository'
 import type { Order, OrderItem } from '../domain/order'
-import { InvalidOrderItemsError, OrderNotFoundError, OrderProductUnavailableError } from '../domain/order.errors'
+import {
+  InvalidOrderItemsError,
+  OrderItemsOutOfStockError,
+  OrderNotFoundError,
+  OrderProductUnavailableError,
+} from '../domain/order.errors'
 import { OrderRepository } from '../domain/order.repository'
+import { OrderLifecycle } from './order-lifecycle'
 
 export interface EditOrderItemsInput {
   orderId: string
@@ -28,7 +35,8 @@ export interface EditOrderItemsResult {
  * - Item que já estava no pedido mantém o preço pago (e as cores do kit); item novo entra com o preço atual do estoque.
  * - Kit com cores à escolha da cliente não entra como item novo pelo painel (não há como escolher as cores aqui).
  * - Cupom do pedido é reaplicado sobre o novo subtotal (se o cupom não existir mais, mantém o desconto já dado).
- * - Frete não muda. Estoque não é movimentado aqui (como na compra, a baixa é pelo painel de Estoque).
+ * - Frete não muda. O estoque acompanha só a diferença: pedido aguardando pagamento reserva/libera,
+ *   pedido pago baixa/devolve. Falta de saldo para o que entrou recusa a troca.
  */
 @Injectable()
 export class EditOrderItemsUseCase implements UseCase<EditOrderItemsInput, EditOrderItemsResult> {
@@ -37,6 +45,7 @@ export class EditOrderItemsUseCase implements UseCase<EditOrderItemsInput, EditO
     private readonly products: ProductRepository,
     private readonly coupons: CouponRepository,
     private readonly kits: KitContentsLoader,
+    private readonly lifecycle: OrderLifecycle,
   ) {}
 
   async execute({ orderId, items, dryRun = false }: EditOrderItemsInput): Promise<EditOrderItemsResult> {
@@ -91,9 +100,22 @@ export class EditOrderItemsUseCase implements UseCase<EditOrderItemsInput, EditO
     const previousTotalCents = order.totals.totalCents
     const previousDiscount = order.totals.discountCents
     const coupon = order.couponCode ? await this.coupons.findByCode(order.couponCode) : null
-    order.replaceItems(lines, (subtotal) => (coupon ? coupon.discountFor(subtotal) : previousDiscount))
+    const discountFor = (subtotal: Cents) => (coupon ? coupon.discountFor(subtotal) : previousDiscount)
 
-    if (!dryRun) await this.orders.save(order)
-    return { order, previousTotalCents, saved: !dryRun }
+    if (dryRun) {
+      order.replaceItems(lines, discountFor)
+      return { order, previousTotalCents, saved: false }
+    }
+    try {
+      const saved = await this.lifecycle.replaceItems(orderId, (locked) => locked.replaceItems(lines, discountFor))
+      return { order: saved, previousTotalCents, saved: true }
+    } catch (err) {
+      if (!(err instanceof StockUnavailableError)) throw err
+      const missing = new Set(err.productIds)
+      const names = lines.flatMap((l) =>
+        missing.has(l.productId) ? [l.productName] : (l.kitContents ?? []).filter((c) => missing.has(c.productId)).map((c) => c.name),
+      )
+      throw new OrderItemsOutOfStockError([...new Set(names)])
+    }
   }
 }

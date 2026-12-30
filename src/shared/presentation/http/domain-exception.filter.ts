@@ -2,7 +2,7 @@ import { ArgumentsHost, Catch, ExceptionFilter, HttpStatus, Logger } from '@nest
 import type { Response } from 'express'
 import { DomainError } from '../../domain/domain-error'
 
-const STATUS_BY_KIND: Record<DomainError['kind'], HttpStatus> = {
+export const STATUS_BY_KIND: Record<DomainError['kind'], HttpStatus> = {
   validation: HttpStatus.BAD_REQUEST,
   not_found: HttpStatus.NOT_FOUND,
   conflict: HttpStatus.CONFLICT,

@@ -1,7 +1,8 @@
 import { Injectable, Logger } from '@nestjs/common'
 import type { UseCase } from '../../../shared/application/use-case'
 import { StoreSettings } from '../../cart/domain/store-settings'
-import type { Order } from '../../orders/domain/order'
+import { OrderLifecycle } from '../../orders/application/order-lifecycle'
+import { CancelSource, type Order } from '../../orders/domain/order'
 import { OrderNotFoundError } from '../../orders/domain/order.errors'
 import { OrderRepository } from '../../orders/domain/order.repository'
 import { Payment, PaymentMethod, PaymentStatus } from '../domain/payment'
@@ -20,13 +21,17 @@ export interface PaymentResult {
   order: Order
 }
 
-/** Reflete no pedido o resultado do pagamento (aprovado → pago; estornado → cancelado). */
-async function syncOrder(order: Order, payment: Payment, orders: OrderRepository) {
+/**
+ * Reflete no pedido o resultado do pagamento (aprovado → pago e baixa; estornado → cancelado e devolução).
+ * Idempotente: o pedido é travado e só muda uma vez, então o mesmo webhook duas vezes não baixa duas vezes.
+ * Devolve o pedido atualizado.
+ */
+export async function syncOrder(order: Order, payment: Payment, lifecycle: OrderLifecycle, orders: OrderRepository) {
   const changed =
-    payment.status === PaymentStatus.APPROVED ? order.markPaid()
-    : payment.status === PaymentStatus.REFUNDED ? order.cancel()
+    payment.status === PaymentStatus.APPROVED ? await lifecycle.markPaid(order.id)
+    : payment.status === PaymentStatus.REFUNDED ? await lifecycle.cancel(order.id, CancelSource.PAGAMENTO, 'Pagamento estornado')
     : false
-  if (changed) await orders.updateStatus(order)
+  return changed ? ((await orders.findById(order.id)) ?? order) : order
 }
 
 function toPayer(order: Order): GatewayPayer {
@@ -52,6 +57,7 @@ export class StartPaymentUseCase implements UseCase<StartPaymentInput, PaymentRe
     private readonly payments: PaymentRepository,
     private readonly gateway: PaymentGateway,
     private readonly settings: StoreSettings,
+    private readonly lifecycle: OrderLifecycle,
   ) {}
 
   async execute({ orderId, method, card }: StartPaymentInput): Promise<PaymentResult> {
@@ -88,8 +94,7 @@ export class StartPaymentUseCase implements UseCase<StartPaymentInput, PaymentRe
     })
     payment.apply(snapshot)
     await this.payments.save(payment)
-    await syncOrder(order, payment, this.orders)
-    return { payment, order }
+    return { payment, order: await syncOrder(order, payment, this.lifecycle, this.orders) }
   }
 }
 
@@ -102,10 +107,11 @@ export class GetOrderPaymentUseCase implements UseCase<string, PaymentResult | n
     private readonly orders: OrderRepository,
     private readonly payments: PaymentRepository,
     private readonly gateway: PaymentGateway,
+    private readonly lifecycle: OrderLifecycle,
   ) {}
 
   async execute(orderId: string): Promise<PaymentResult | null> {
-    const order = await this.orders.findById(orderId)
+    let order = await this.orders.findById(orderId)
     if (!order) throw new OrderNotFoundError()
     const payment = await this.payments.findLatestByOrder(orderId)
     if (!payment) return null
@@ -114,7 +120,7 @@ export class GetOrderPaymentUseCase implements UseCase<string, PaymentResult | n
       try {
         if (payment.apply(await this.gateway.fetch(payment.gatewayOrderId))) {
           await this.payments.save(payment)
-          await syncOrder(order, payment, this.orders)
+          order = await syncOrder(order, payment, this.lifecycle, this.orders)
         }
       } catch (err) {
         // Consulta é só atualização: se o gateway falhar, devolve o último estado conhecido
@@ -132,6 +138,7 @@ export class SyncPaymentUseCase implements UseCase<string, void> {
     private readonly orders: OrderRepository,
     private readonly payments: PaymentRepository,
     private readonly gateway: PaymentGateway,
+    private readonly lifecycle: OrderLifecycle,
   ) {}
 
   async execute(gatewayOrderId: string): Promise<void> {
@@ -141,6 +148,6 @@ export class SyncPaymentUseCase implements UseCase<string, void> {
     if (!payment.apply(await this.gateway.fetch(gatewayOrderId))) return
     await this.payments.save(payment)
     const order = await this.orders.findById(payment.orderId)
-    if (order) await syncOrder(order, payment, this.orders)
+    if (order) await syncOrder(order, payment, this.lifecycle, this.orders)
   }
 }

@@ -105,6 +105,10 @@ export function presentAdminProduct(p: Product) {
     gallery: p.gallery,
     kit: p.kit,
     stock: p.stock,
+    /** Separado para pedidos aguardando pagamento */
+    reserved: p.reserved,
+    /** O que dá para vender agora (stock − reserved) */
+    available: p.available,
     minStock: p.minStock,
     isLowStock: p.isLowStock,
     isActive: p.isActive,
@@ -119,6 +123,7 @@ export function presentStockMovement(m: StockMovement) {
   return {
     id: m.id,
     productId: m.productId,
+    orderId: m.orderId,
     type: m.type,
     quantity: m.quantity,
     balanceAfter: m.balanceAfter,

@@ -1,8 +1,9 @@
 import { Injectable } from '@nestjs/common'
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm'
-import { Brackets, DataSource, In, QueryFailedError, Repository, type SelectQueryBuilder } from 'typeorm'
+import { Brackets, DataSource, In, QueryFailedError, Repository, type EntityManager, type SelectQueryBuilder } from 'typeorm'
 import { pageOffset, type Paginated, type PageRequest } from '../../../../shared/application/pagination'
 import { escapeLike } from '../../../../shared/infra/persistence/escape-like'
+import { currentManager, inTransaction } from '../../../../shared/infra/persistence/transaction-context'
 import type { Product } from '../../domain/product'
 import { ProductAlreadyExistsError, ProductNotFoundError } from '../../domain/product.errors'
 import { ProductRepository, type InventorySummary, type ProductFilters } from '../../domain/product.repository'
@@ -78,8 +79,16 @@ export class TypeOrmProductRepository extends ProductRepository {
     await this.repo.softDelete({ id })
   }
 
-  changeStock(productId: string, change: (product: Product) => StockMovement) {
-    return this.dataSource.transaction(async (em) => {
+  async findBySku(sku: string) {
+    const row = await this.repo.findOneBy({ sku: sku.trim().toUpperCase() })
+    return row ? ProductMapper.toDomain(row) : null
+  }
+
+  changeStock<M extends StockMovement | null>(productId: string, change: (product: Product) => M) {
+    // Participa da transação em andamento (ex.: com o evento para o ERP) ou abre uma própria
+    const run = <T>(work: (em: EntityManager) => Promise<T>) =>
+      inTransaction() ? work(currentManager(this.dataSource)) : this.dataSource.transaction(work)
+    return run(async (em) => {
       // SELECT ... FOR UPDATE: segura a linha até o commit, serializando movimentações do mesmo produto
       const row = await em
         .getRepository(ProductOrmEntity)
@@ -91,8 +100,9 @@ export class TypeOrmProductRepository extends ProductRepository {
 
       const product = ProductMapper.toDomain(row)
       const movement = change(product)
+      if (!movement) return { product, movement }
 
-      await em.getRepository(ProductOrmEntity).update({ id: product.id }, { stock: product.stock })
+      await em.getRepository(ProductOrmEntity).update({ id: product.id }, { stock: product.stock, updatedAt: product.updatedAt })
       await em.getRepository(StockMovementOrmEntity).insert(StockMovementMapper.toOrm(movement))
       return { product, movement }
     })

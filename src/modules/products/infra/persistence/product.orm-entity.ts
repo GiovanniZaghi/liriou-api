@@ -60,6 +60,10 @@ export class ProductOrmEntity {
   @Column({ type: 'integer', default: 0 })
   stock: number
 
+  /** Separado para pedidos aguardando pagamento */
+  @Column({ type: 'integer', default: 0 })
+  reserved: number
+
   @Column({ type: 'integer', name: 'min_stock', default: 0 })
   minStock: number
 

@@ -6,6 +6,7 @@ import {
   IsBoolean,
   IsEnum,
   IsHexColor,
+  IsIn,
   IsInt,
   IsNotEmpty,
   IsNumber,
@@ -200,8 +201,9 @@ export class CatalogQueryDto {
 }
 
 export class CreateStockMovementDto {
-  @IsEnum(StockMovementType)
-  type: StockMovementType
+  /** Lançamento manual: só entrada ou saída (reserva/venda/devolução vêm dos pedidos) */
+  @IsIn([StockMovementType.ENTRADA, StockMovementType.SAIDA])
+  type: StockMovementType.ENTRADA | StockMovementType.SAIDA
 
   @IsInt()
   @Min(1)

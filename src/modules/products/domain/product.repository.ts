@@ -42,11 +42,15 @@ export abstract class ProductRepository {
   /**
    * Carrega o produto com lock de linha, aplica `change` (regra de domínio) e grava
    * produto + movimento na mesma transação. Evita corrida entre duas movimentações simultâneas.
+   * `change` devolvendo null = nada a gravar (ex.: saldo do ERP igual ao atual).
    */
-  abstract changeStock(
+  abstract changeStock<M extends StockMovement | null>(
     productId: string,
-    change: (product: Product) => StockMovement,
-  ): Promise<{ product: Product; movement: StockMovement }>
+    change: (product: Product) => M,
+  ): Promise<{ product: Product; movement: M }>
+
+  /** Produto não excluído pelo SKU */
+  abstract findBySku(sku: string): Promise<Product | null>
 
   abstract listMovements(productId: string, page: PageRequest): Promise<Paginated<StockMovement>>
 

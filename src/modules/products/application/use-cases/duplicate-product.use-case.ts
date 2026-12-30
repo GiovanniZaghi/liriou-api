@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common'
+import { IntegrationEvents } from '../../../../shared/application/integration-events'
 import type { UseCase } from '../../../../shared/application/use-case'
 import { KitComposition } from '../../domain/kit-composition'
 import { KitCompositionRepository } from '../../domain/kit-composition.repository'
@@ -25,13 +26,14 @@ export class DuplicateProductUseCase implements UseCase<string, Product> {
     private readonly products: ProductRepository,
     private readonly groups: ProductGroupRepository,
     private readonly compositions: KitCompositionRepository,
+    private readonly events: IntegrationEvents,
   ) {}
 
   async execute(id: string) {
     const source = await this.products.findById(id)
     if (!source) throw new ProductNotFoundError()
 
-    const { id: _id, stock: _stock, createdAt: _c, updatedAt: _u, ...details } = source.toSnapshot()
+    const { id: _id, stock: _stock, reserved: _reserved, createdAt: _c, updatedAt: _u, ...details } = source.toSnapshot()
     const { slug, sku } = await this.freeSlugAndSku(source.slug, source.sku)
     const copy = Product.create({
       ...details,
@@ -45,6 +47,7 @@ export class DuplicateProductUseCase implements UseCase<string, Product> {
     await this.products.save(copy)
 
     await Promise.all([this.copyKitItems(source.id, copy.id), this.joinSameModel(source.id, copy.id)])
+    await this.events.publish('product.created', copy.id)
     return copy
   }
 

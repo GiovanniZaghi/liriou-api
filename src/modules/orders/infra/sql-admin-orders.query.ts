@@ -9,7 +9,7 @@ import {
   type AdminOrderFilters,
   type AdminOrderRow,
 } from '../application/admin-orders.query'
-import { fulfillmentStage } from '../domain/fulfillment'
+import { effectiveShipment, fulfillmentStage, type ErpFulfillment } from '../domain/fulfillment'
 import { OrderStatus, type OrderKitContent } from '../domain/order'
 
 /** Fuso usado para "pedidos de hoje". */
@@ -21,14 +21,17 @@ const ROW_SELECT = `
   o.shipping_address, o.total_cents, o.gift_wrap, o.created_at,
   (SELECT COALESCE(SUM(i.quantity), 0)::int FROM order_items i WHERE i.order_id = o.id) AS item_count,
   pay.method AS payment_method, pay.status AS payment_status, pay.installments AS payment_installments,
-  s.status AS shipment_status, s.tracking_number, s.last_event->>'description' AS last_event, o.delivered_at, o.hidden_at`
+  s.status AS shipment_status, s.tracking_number, s.last_event->>'description' AS last_event, o.delivered_at, o.hidden_at,
+  f.invoice AS erp_invoice, f.shipment AS erp_shipment, f.delivered_at AS erp_delivered_at,
+  o.paid_at, o.cancelled_at, o.cancel_source, o.cancel_reason`
 
 const ROW_FROM = `
   FROM orders o
   LEFT JOIN LATERAL (
     SELECT p.method, p.status, p.installments FROM payments p WHERE p.order_id = o.id ORDER BY p.created_at DESC LIMIT 1
   ) pay ON true
-  LEFT JOIN shipments s ON s.order_id = o.id`
+  LEFT JOIN shipments s ON s.order_id = o.id
+  LEFT JOIN order_fulfillments f ON f.order_id = o.id`
 
 interface RawRow {
   id: string
@@ -51,6 +54,13 @@ interface RawRow {
   last_event: string | null
   delivered_at: Date | null
   hidden_at: Date | null
+  erp_invoice: ErpFulfillment['invoice']
+  erp_shipment: ErpFulfillment['shipment']
+  erp_delivered_at: Date | null
+  paid_at: Date | null
+  cancelled_at: Date | null
+  cancel_source: string | null
+  cancel_reason: string | null
 }
 
 @Injectable()
@@ -228,11 +238,17 @@ function toRow(r: RawRow): AdminOrderRow {
     shipment: r.shipment_status ? { status: r.shipment_status, trackingNumber: r.tracking_number } : null,
     stage: fulfillmentStage({
       status: r.status,
-      deliveredAt: r.delivered_at,
-      shipment: r.shipment_status
-        ? { status: r.shipment_status, trackingNumber: r.tracking_number, lastEventDescription: r.last_event }
-        : null,
+      deliveredAt: r.delivered_at ?? r.erp_delivered_at,
+      shipment: effectiveShipment(
+        r.shipment_status ? { status: r.shipment_status, trackingNumber: r.tracking_number, lastEventDescription: r.last_event } : null,
+        r.erp_shipment,
+      ),
     }),
+    erp: r.erp_invoice || r.erp_shipment || r.erp_delivered_at
+      ? { invoice: r.erp_invoice, shipment: r.erp_shipment, deliveredAt: r.erp_delivered_at }
+      : null,
+    paidAt: r.paid_at,
+    cancellation: r.cancelled_at ? { at: r.cancelled_at, source: r.cancel_source ?? 'pagamento', reason: r.cancel_reason } : null,
     deliveredAt: r.delivered_at,
     hiddenAt: r.hidden_at,
     createdAt: r.created_at,

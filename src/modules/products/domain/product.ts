@@ -30,7 +30,10 @@ export interface ProductProps {
   hoverImageUrl: string | null
   gallery: string[]
   kit: KitDetails | null
+  /** Saldo físico (o que está na prateleira) */
   stock: number
+  /** Separado para pedidos aguardando pagamento. Disponível para venda = stock − reserved */
+  reserved: number
   minStock: number
   isActive: boolean
   sortOrder: number
@@ -47,7 +50,14 @@ export interface ProductProps {
 export const DEFAULT_PACKAGE = { weightGrams: 100, lengthCm: 16, widthCm: 11, heightCm: 4 } as const
 
 /** Campos editáveis pelo dashboard. Estoque NÃO entra aqui: só muda via movimentação. */
-export type ProductDetails = Omit<ProductProps, 'id' | 'stock' | 'createdAt' | 'updatedAt'>
+export type ProductDetails = Omit<ProductProps, 'id' | 'stock' | 'reserved' | 'createdAt' | 'updatedAt'>
+
+/** Quem/por que mexeu no estoque (vai para o histórico) */
+export interface StockMeta {
+  reason?: string | null
+  by?: string | null
+  orderId?: string | null
+}
 
 const SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
 const HEX_RE = /^#[0-9A-Fa-f]{6}$/
@@ -58,7 +68,7 @@ export class Product {
   static create(details: ProductDetails): Product {
     Product.validate(details)
     const now = new Date()
-    return new Product({ ...Product.normalize(details), id: randomUUID(), stock: 0, createdAt: now, updatedAt: now })
+    return new Product({ ...Product.normalize(details), id: randomUUID(), stock: 0, reserved: 0, createdAt: now, updatedAt: now })
   }
 
   /** Reconstrói a partir da persistência (sem revalidar). */
@@ -76,16 +86,81 @@ export class Product {
    * Aplica uma entrada/saída e devolve o registro do movimento.
    * Regra: o estoque nunca fica negativo.
    */
-  moveStock(type: StockMovementType, quantity: number, meta: { reason?: string | null; by?: string | null } = {}) {
-    if (!Number.isInteger(quantity) || quantity <= 0) {
-      throw new ValidationError({ quantity: 'Informe uma quantidade inteira maior que zero' })
-    }
+  moveStock(type: StockMovementType.ENTRADA | StockMovementType.SAIDA, quantity: number, meta: StockMeta = {}) {
+    Product.assertQuantity(quantity)
     const delta = type === StockMovementType.ENTRADA ? quantity : -quantity
     if (this.props.stock + delta < 0) throw new InsufficientStockError(this.props.stock, quantity)
+    return this.apply(type, quantity, { stock: this.props.stock + delta }, meta)
+  }
 
-    this.props = { ...this.props, stock: this.props.stock + delta, updatedAt: new Date() }
+  /** Separa peças para um pedido aguardando pagamento. Só reserva o que está disponível. */
+  reserve(quantity: number, meta: StockMeta = {}) {
+    Product.assertQuantity(quantity)
+    if (this.available < quantity) throw new InsufficientStockError(this.available, quantity)
+    return this.apply(StockMovementType.RESERVA, quantity, { reserved: this.props.reserved + quantity }, meta)
+  }
+
+  /** Devolve ao disponível o que estava reservado (pedido cancelado/vencido ou item removido). */
+  releaseReservation(quantity: number, meta: StockMeta = {}) {
+    Product.assertQuantity(quantity)
+    return this.apply(StockMovementType.LIBERACAO, quantity, { reserved: Math.max(0, this.props.reserved - quantity) }, meta)
+  }
+
+  /**
+   * Pagamento confirmado: a reserva vira saída. Nunca bloqueia a venda já paga:
+   * se o saldo físico foi reduzido por fora (ex.: ajuste no ERP), o saldo para em zero.
+   */
+  sellReserved(quantity: number, meta: StockMeta = {}) {
+    Product.assertQuantity(quantity)
+    return this.apply(
+      StockMovementType.VENDA,
+      quantity,
+      { stock: Math.max(0, this.props.stock - quantity), reserved: Math.max(0, this.props.reserved - quantity) },
+      meta,
+    )
+  }
+
+  /** Pagamento que chegou depois de o pedido vencer (reserva já liberada). Não bloqueia: o saldo para em zero. */
+  sellAfterPayment(quantity: number, meta: StockMeta = {}) {
+    Product.assertQuantity(quantity)
+    return this.apply(StockMovementType.VENDA, quantity, { stock: Math.max(0, this.props.stock - quantity) }, meta)
+  }
+
+  /** Venda sem reserva prévia (ex.: item a mais num pedido já pago). Exige disponível. */
+  sell(quantity: number, meta: StockMeta = {}) {
+    Product.assertQuantity(quantity)
+    if (this.available < quantity) throw new InsufficientStockError(this.available, quantity)
+    return this.apply(StockMovementType.VENDA, quantity, { stock: this.props.stock - quantity }, meta)
+  }
+
+  /** Peças de um pedido pago que voltam para a prateleira (cancelamento/estorno ou item removido). */
+  restock(quantity: number, meta: StockMeta = {}) {
+    Product.assertQuantity(quantity)
+    return this.apply(StockMovementType.DEVOLUCAO, quantity, { stock: this.props.stock + quantity }, meta)
+  }
+
+  /**
+   * Saldo físico absoluto vindo de fora (ERP). As reservas continuam valendo.
+   * null = já estava com esse saldo (nada a registrar).
+   */
+  setOnHand(quantity: number, meta: StockMeta = {}) {
+    if (!Number.isInteger(quantity) || quantity < 0) {
+      throw new ValidationError({ quantity: 'Informe um saldo inteiro maior ou igual a zero' })
+    }
+    if (quantity === this.props.stock) return null
+    return this.apply(StockMovementType.AJUSTE, Math.abs(quantity - this.props.stock), { stock: quantity }, meta)
+  }
+
+  /** Pode ser vendido nesta quantidade agora? */
+  canFulfill(quantity: number): boolean {
+    return this.props.isActive && this.available >= quantity
+  }
+
+  private apply(type: StockMovementType, quantity: number, change: Partial<Pick<ProductProps, 'stock' | 'reserved'>>, meta: StockMeta) {
+    this.props = { ...this.props, ...change, updatedAt: new Date() }
     return StockMovement.record({
       productId: this.id,
+      orderId: meta.orderId ?? null,
       type,
       quantity,
       balanceAfter: this.props.stock,
@@ -94,9 +169,10 @@ export class Product {
     })
   }
 
-  /** Pode ser vendido nesta quantidade agora? */
-  canFulfill(quantity: number): boolean {
-    return this.props.isActive && this.props.stock >= quantity
+  private static assertQuantity(quantity: number) {
+    if (!Number.isInteger(quantity) || quantity <= 0) {
+      throw new ValidationError({ quantity: 'Informe uma quantidade inteira maior que zero' })
+    }
   }
 
   get id() { return this.props.id }
@@ -117,6 +193,9 @@ export class Product {
   get gallery() { return [...this.props.gallery] }
   get kit() { return this.props.kit }
   get stock() { return this.props.stock }
+  get reserved() { return this.props.reserved }
+  /** O que pode ser vendido agora (saldo físico menos reservas) */
+  get available() { return Math.max(0, this.props.stock - this.props.reserved) }
   get minStock() { return this.props.minStock }
   get isActive() { return this.props.isActive }
   get sortOrder() { return this.props.sortOrder }
@@ -126,15 +205,15 @@ export class Product {
   }
   get createdAt() { return this.props.createdAt }
   get updatedAt() { return this.props.updatedAt }
-  get inStock() { return this.props.stock > 0 }
-  get isLowStock() { return this.props.stock <= this.props.minStock }
+  get inStock() { return this.available > 0 }
+  get isLowStock() { return this.available <= this.props.minStock }
 
   toSnapshot(): Readonly<ProductProps> {
     return { ...this.props, gallery: [...this.props.gallery] }
   }
 
   private details(): ProductDetails {
-    const { id: _id, stock: _s, createdAt: _c, updatedAt: _u, ...details } = this.props
+    const { id: _id, stock: _s, reserved: _r, createdAt: _c, updatedAt: _u, ...details } = this.props
     return details
   }
 

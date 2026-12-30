@@ -118,3 +118,24 @@ export function normalizeSelections(selections: readonly KitSelection[]): KitSel
     .map(({ componentId, productId }) => ({ componentId, productId }))
     .sort((a, b) => a.componentId.localeCompare(b.componentId) || a.productId.localeCompare(b.productId))
 }
+
+/**
+ * Quantos kits dá para montar com o estoque das peças (o kit não tem saldo próprio).
+ * Peça fixa: saldo ÷ quantidade. Parte "a cliente escolhe": soma das cores do modelo ÷ quantidade.
+ * `quantityOf` decide qual saldo contar (disponível para a vitrine, físico para o ERP).
+ */
+export function buildableKits(
+  composition: KitComposition,
+  quantityOf: (productId: string) => number,
+  optionIdsOf: (groupId: string) => readonly string[],
+): number {
+  if (composition.isEmpty) return 0
+  return Math.min(
+    ...composition.components.map((c) => {
+      const units = c.productId
+        ? quantityOf(c.productId)
+        : optionIdsOf(c.groupId!).reduce((sum, id) => sum + quantityOf(id), 0)
+      return Math.floor(Math.max(0, units) / c.quantity)
+    }),
+  )
+}

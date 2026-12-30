@@ -9,7 +9,10 @@ import { shippingLabel } from '../../shipping/domain/shipping-gateway'
 import { parseAddress, parseCustomer, type Customer, type ShippingAddress } from '../../cart/domain/checkout-data'
 import { CouponUnavailableError } from '../../coupons/domain/coupon'
 import { CouponRepository } from '../../coupons/domain/coupon.repository'
+import { TransactionRunner } from '../../../shared/application/transaction'
+import { StockUnavailableError } from '../../products/domain/order-stock'
 import { Order } from '../domain/order'
+import { OrderLifecycle } from './order-lifecycle'
 import {
   CartItemsUnavailableError,
   EmptyCartError,
@@ -37,6 +40,8 @@ export class PlaceOrderUseCase implements UseCase<PlaceOrderInput, Order> {
     private readonly quoter: CartShippingQuoter,
     private readonly orders: OrderRepository,
     private readonly coupons: CouponRepository,
+    private readonly tx: TransactionRunner,
+    private readonly lifecycle: OrderLifecycle,
   ) {}
 
   async execute({ cartId, customer, address, shippingOptionId }: PlaceOrderInput) {
@@ -57,11 +62,7 @@ export class PlaceOrderUseCase implements UseCase<PlaceOrderInput, Order> {
     cart.selectShipping(shipping)
     const view = await this.assembler.assemble(cart)
 
-    // Cupom só entra no pedido se estiver valendo; conta o uso de forma atômica (respeita o limite)
     const coupon = view.coupon?.applied ? view.coupon.coupon : null
-    if (coupon && !(await this.coupons.registerUse(coupon.id))) {
-      throw new CouponUnavailableError('Este cupom acabou de atingir o limite de usos. Remova-o para continuar.')
-    }
 
     const order = Order.place({
       number: await this.orders.nextNumber(),
@@ -105,7 +106,25 @@ export class PlaceOrderUseCase implements UseCase<PlaceOrderInput, Order> {
       },
     })
 
-    await this.orders.save(order)
+    try {
+      // Uso do cupom e reserva das peças na mesma transação: se a última peça acabou de ser vendida, o cupom não é gasto
+      await this.tx.run(async () => {
+        // Conta o uso de forma atômica (respeita o limite)
+        if (coupon && !(await this.coupons.registerUse(coupon.id))) {
+          throw new CouponUnavailableError('Este cupom acabou de atingir o limite de usos. Remova-o para continuar.')
+        }
+        await this.lifecycle.place(order)
+      })
+    } catch (err) {
+      if (!(err instanceof StockUnavailableError)) throw err
+      // Peça de kit que acabou: aponta a linha da sacola (o kit), não a peça
+      const missing = new Set(err.productIds)
+      throw new CartItemsUnavailableError(
+        view.items
+          .filter((i) => missing.has(i.product.id) || i.contents?.some((c) => missing.has(c.product.id)))
+          .map((i) => i.product.id),
+      )
+    }
     // A sacola fica como histórico da jornada (dashboard > Clientes), ligada ao pedido
     cart.identify(buyer)
     cart.setDelivery(destination, shipping)

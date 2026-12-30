@@ -41,3 +41,23 @@ export function fulfillmentStage({ status, deliveredAt, shipment }: FulfillmentI
   if (event || POSTED_STATUS.has(shipment.status)) return FulfillmentStage.ENVIADO
   return FulfillmentStage.SEPARANDO
 }
+
+/** Nota fiscal e envio informados pelo ERP integrado (Synk), como ficam gravados */
+export interface ErpFulfillment {
+  invoice: { key: string; number?: string | null; series?: string | null; pdfUrl?: string | null; issuedAt?: string | null } | null
+  shipment: { carrier?: string | null; trackingCode?: string | null; trackingUrl?: string | null; shippedAt?: string | null } | null
+  deliveredAt: Date | null
+}
+
+/**
+ * Envio que conta para a etapa: a etiqueta da Frenet, se houver; senão, o envio informado pelo ERP
+ * (com rastreio ou data de envio = já saiu da loja).
+ */
+export function effectiveShipment(
+  frenet: FulfillmentInput['shipment'],
+  erp: ErpFulfillment['shipment'] | null | undefined,
+): FulfillmentInput['shipment'] {
+  if (frenet) return frenet
+  if (erp && (erp.trackingCode || erp.shippedAt)) return { status: '5', trackingNumber: erp.trackingCode ?? null, lastEventDescription: null }
+  return null
+}

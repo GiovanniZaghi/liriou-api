@@ -67,7 +67,7 @@ export class CartViewAssembler {
     if (cart.pruneUnavailable((line) => byId.has(line.productId))) await this.carts.save(cart)
 
     const kits = await this.kits.load(cart.lines.map((l) => ({ productId: l.productId, selections: l.selections })))
-    const items = cart.lines.map((line): CartViewItem => {
+    const resolved = cart.lines.map((line) => {
       const product = byId.get(line.productId)!
       let contents: KitContent[] | null = null
       let notice: string | null = null
@@ -77,8 +77,20 @@ export class CartViewAssembler {
         if (!(err instanceof KitSelectionError)) throw err
         notice = err.message
       }
-      const soldOut = contents?.find((c) => !c.product.canFulfill(c.quantity * line.quantity))
-      if (soldOut) notice = `"${soldOut.product.name}" está esgotado. Remova e escolha outra cor.`
+      // Kit montado não tem saldo próprio: consome as peças (o mesmo estoque de quando são vendidas soltas)
+      const pieces = contents
+        ? contents.map((c) => ({ product: c.product, quantity: c.quantity * line.quantity }))
+        : [{ product, quantity: line.quantity }]
+      return { line, product, contents, notice, pieces }
+    })
+
+    // A mesma peça pode estar em várias linhas (solta e dentro de um kit): soma tudo contra o disponível
+    const demand = new Map<string, number>()
+    for (const r of resolved) if (!r.notice) for (const p of r.pieces) demand.set(p.product.id, (demand.get(p.product.id) ?? 0) + p.quantity)
+
+    const items = resolved.map(({ line, product, contents, notice, pieces }): CartViewItem => {
+      const short = notice ? undefined : pieces.find((p) => !p.product.canFulfill(demand.get(p.product.id) ?? p.quantity))
+      if (short && contents) notice = `"${short.product.name}" está esgotado. Remova e escolha outra cor.`
       return {
         key: line.key,
         product,
@@ -87,7 +99,7 @@ export class CartViewAssembler {
         notice,
         quantity: line.quantity,
         lineTotalCents: product.priceCents * line.quantity,
-        available: !notice && product.canFulfill(line.quantity),
+        available: !notice && !short && product.isActive,
       }
     })
     const lines = items.map((i) => ({ unitPriceCents: i.product.priceCents, quantity: i.quantity }))
